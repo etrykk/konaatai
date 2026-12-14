@@ -1,7 +1,7 @@
 # Author: Etrykk
 # Date: 12/14/2026
 # Purpose: The purpose of this file is to set up the filepaths and directories
-# To the main SQLite database
+# To the main SQLite database & establish constants for training data
 
 from pathlib import Path
 
@@ -29,4 +29,3 @@ def initialize_directories():
     for f_dir in needed_dir:
         f_dir.mkdir(parents=True, exist_ok=True)
         
-    return needed_dir
