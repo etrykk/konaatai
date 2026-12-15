@@ -2,6 +2,7 @@
 #Date: 12/15/2026
 #Purpose: Test connection functions with the database
 
+import pytest
 from database.connection import get_schema_version, has_user_tables, initialize_database
 from config import SCHEMA_VERSION
 
@@ -73,9 +74,17 @@ def test_initialize_preserves_existing_data(temp_db):
     topic_check = cursor.fetchone()
     assert topic_check == (topic,)
 
+def test_initialize_rejects_newer_schema_version(temp_db):
+    newer_version = SCHEMA_VERSION + 1
+    temp_db.execute(f"PRAGMA user_version = {newer_version};")
 
+    with pytest.raises(RuntimeError):
+        initialize_database(temp_db)
 
-
+def test_initialize_rejects_unversioned_database_with_tables(temp_db):
+    temp_db.execute("CREATE TABLE example (id INTEGER PRIMARY KEY);")
+    with pytest.raises(RuntimeError):
+        initialize_database(temp_db)
 
 
 
