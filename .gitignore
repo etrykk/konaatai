@@ -39,3 +39,6 @@ dist/
 *.pt
 *.pth
 
+# VS Code workspace settings
+.vscode/
+
