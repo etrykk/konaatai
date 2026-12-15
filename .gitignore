@@ -42,3 +42,5 @@ dist/
 # VS Code workspace settings
 .vscode/
 
+# Spyder project settings
+.spyproject/
