@@ -7,11 +7,16 @@ from pathlib import Path
 
 APP_NAME = "konaatai"
 APP_VERSION = "0.1.0"
+SCHEMA_VERSION = 1
 
-# Database directory
+# Base directory & db file
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 DATABASE_PATH = DATA_DIR / "konaatai.db"
+
+# Database dir & schema file
+DATABASE_DIR = BASE_DIR / "database"
+SCHEMA_PATH = DATABASE_DIR / "schema.sql"
 
 # Other important directories
 LOGS_DIR = BASE_DIR / "logs"
@@ -22,10 +27,8 @@ ASSETS_DIR = BASE_DIR / "assets"
 CONFIDENCE_THRESHOLD = 80
 DEFAULT_REVIEW_INTERVALS = (1, 3, 7)
 
-# File set up
 def initialize_directories():
-    needed_dir = (DATA_DIR, LOGS_DIR, MODELS_DIR)
-    
+    needed_dir = (DATA_DIR, LOGS_DIR, MODELS_DIR)    
     for f_dir in needed_dir:
         f_dir.mkdir(parents=True, exist_ok=True)
         
