@@ -34,13 +34,15 @@ CREATE TABLE IF NOT EXISTS attempts(
     response_time REAL NOT NULL
     CHECK(response_time >= 0),
     attempted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    next_due_date TEXT NOT NULL,
+    next_due_date TEXT NOT NULL
+    CHECK(DATE(next_due_date, '+0 days') IS NOT NULL AND DATE(next_due_date, '+0 days') = next_due_date),
     FOREIGN KEY (question_id) REFERENCES questions(question_id)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS review_schedules(
     question_id INTEGER PRIMARY KEY NOT NULL,
-    next_due_date TEXT NOT NULL,
+    next_due_date TEXT NOT NULL
+    CHECK(DATE(next_due_date, '+0 days') IS NOT NULL AND DATE(next_due_date, '+0 days') = next_due_date),
     review_interval INTEGER NOT NULL
     CHECK(review_interval > 0),
     consecutive_correct INTEGER NOT NULL
