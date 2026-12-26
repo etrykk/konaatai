@@ -3,7 +3,9 @@
 #Purpose: Test connection functions with the database
 
 import pytest
-from database.connection import get_schema_version, has_user_tables, initialize_database
+import database.connection
+import sqlite3
+from database.connection import get_schema_version, has_user_tables, initialize_database, get_connection
 from config import SCHEMA_VERSION
 
 def test_initial_schema_version(temp_db):
@@ -86,15 +88,42 @@ def test_initialize_rejects_unversioned_database_with_tables(temp_db):
     with pytest.raises(RuntimeError):
         initialize_database(temp_db)
 
+def test_initialize_rejects_outdated_schema_version(temp_db, monkeypatch):
+    initialize_database(temp_db)
+    newer_version = SCHEMA_VERSION + 1
+    monkeypatch.setattr(database.connection, "SCHEMA_VERSION", newer_version)
+    with pytest.raises(RuntimeError):
+        initialize_database(temp_db)
 
+def test_initialize_rolls_back_on_error(temp_db, tmp_path, monkeypatch):
+    schema_sql = tmp_path / "broken_schema.sql"
+    query = r"""
+    CREATE TABLE example (id INTEGER PRIMARY KEY);
+    INVALID SQL;
+    """
+    schema_sql.write_text(query, encoding="utf-8")
+    monkeypatch.setattr(database.connection, "SCHEMA_PATH", schema_sql)
+    
+    with pytest.raises(sqlite3.OperationalError):
+        initialize_database(temp_db)
 
+    assert not has_user_tables(temp_db)
+    assert get_schema_version(temp_db) == 0
 
-
-
+def test_get_connection_enables_foreign_keys(tmp_path, monkeypatch):
+    temp_db = tmp_path / "test.db"
+    monkeypatch.setattr(database.connection, "DATABASE_PATH", temp_db)
+    db_connection = get_connection()
+    
+    try:
+        cursor = db_connection.execute("PRAGMA foreign_keys;")
+        db_tuple = cursor.fetchone()
+        assert db_tuple[0] == 1
+        
+    finally:
+        db_connection.close()
+        
+        
 
     
-    
-    
-    
-    
-    
+            
