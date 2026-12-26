@@ -1,7 +1,7 @@
 /*
 Author: Etrykk
 Date: 12/14/2026
-Purpose: Schema config for konaatai
+Purpose: Define database tables, relationships, constraints & indexes
 */
 
 -- Database Schema

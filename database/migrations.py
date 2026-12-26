@@ -1,6 +1,6 @@
-#Author: Etrykk
-#Date: 12/26/2026
-#Purpose: Migrate between versions
+# Author: Etrykk
+# Date: 12/26/2026
+# Purpose: Load & apply sequential database migrations with transaction rollback
 
 import sqlite3
 from database.connection import  get_schema_version

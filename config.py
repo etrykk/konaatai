@@ -1,7 +1,6 @@
 # Author: Etrykk
 # Date: 12/14/2026
-# Purpose: The purpose of this file is to set up the filepaths and directories
-# To the main SQLite database & establish constants for training data
+# Purpose: Define application constants, file paths & initialize required directories
 
 from pathlib import Path
 

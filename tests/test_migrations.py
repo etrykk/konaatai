@@ -1,6 +1,6 @@
-#Author: Etrykk
-#Date: 12/26/2026
-#Purpose: Test migrations
+# Author: Etrykk
+# Date: 12/26/2026
+# Purpose: Test migration loading, sequential upgrades, error handling & rollback
 
 import pytest
 import database.migrations

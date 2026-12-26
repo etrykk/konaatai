@@ -1,6 +1,6 @@
-#Author: Etrykk
-#Date: 12/15/2026
-#Purpose: Create tempdb and test
+# Author: Etrykk
+# Date: 12/15/2026
+# Purpose: Provide reusable temporary database fixtures for automated testing
 
 import sqlite3
 import pytest

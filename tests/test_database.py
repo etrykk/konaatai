@@ -1,6 +1,6 @@
-#Author: Etrykk
-#Date: 12/15/2026
-#Purpose: Test connection functions with the database
+# Author: Etrykk
+# Date: 12/15/2026
+# Purpose: Test database connections, initialization, schema validation & transaction rollback
 
 import pytest
 import database.connection

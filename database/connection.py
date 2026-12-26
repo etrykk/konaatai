@@ -1,7 +1,6 @@
 # Author: Etrykk
 # Date: 12/14/2026
-# Purpose: The purpose of this file is to connect the schema file
-# to Python so the data is usable
+# Purpose: Manage SQLite connections, schema version checks & database initialization
 
 import sqlite3
 from config import DATABASE_PATH, SCHEMA_PATH, SCHEMA_VERSION
