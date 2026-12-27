@@ -17,6 +17,9 @@ DATABASE_PATH = DATA_DIR / "konaatai.db"
 DATABASE_DIR = BASE_DIR / "database"
 SCHEMA_PATH = DATABASE_DIR / "schema.sql"
 
+# Query dir
+QUERIES_PATH = DATABASE_DIR / "queries.sql"
+
 # Migration dir
 MIGRATIONS_DIR = DATABASE_DIR / "migrations"
 
