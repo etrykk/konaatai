@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS questions(
     CHECK(LENGTH(TRIM(prompt, CHAR(9) || CHAR(10) || CHAR(13) || CHAR(32))) > 0),
     reference_answer TEXT NOT NULL
     CHECK(LENGTH(TRIM(reference_answer, CHAR(9) || CHAR(10) || CHAR(13) || CHAR(32))) > 0),
+    is_active INTEGER NOT NULL DEFAULT 1
+    CHECK(is_active IN (0, 1)),
     FOREIGN KEY (topic_id) REFERENCES topics(topic_id)
 ) STRICT;
 

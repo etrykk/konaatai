@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP_NAME = "konaatai"
 APP_VERSION = "0.1.0"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Base directory & db file
 BASE_DIR = Path(__file__).resolve().parent
