@@ -39,3 +39,44 @@ def get_query(query_name):
     if query_name not in all_queries:
         raise KeyError(f"Query '{query_name}' does not exist.")
     return all_queries[query_name]
+
+# Topics
+
+def insert_topic(db_connection, name):
+    sql = get_query("insert_topic")
+    topic_check = {"name": name}
+    cursor = db_connection.execute(sql, topic_check)
+    return cursor.lastrowid
+
+def get_all_topics(db_connection):
+    sql = get_query("get_all_topics")
+    cursor = db_connection.execute(sql)
+    return cursor.fetchall()
+    
+def get_topic_by_id(db_connection, topic_id):
+    sql = get_query("get_topic_by_id")
+    topic_id_check = {"topic_id": topic_id}
+    cursor = db_connection.execute(sql, topic_id_check)
+    return cursor.fetchone()
+
+def get_topic_by_name(db_connection, name):
+    sql = get_query("get_topic_by_name")
+    topic_name_check = {"name": name}
+    cursor = db_connection.execute(sql, topic_name_check)
+    return cursor.fetchone()
+
+def update_topic(db_connection, topic_id, name):
+    sql = get_query("update_topic")
+    update_check = {"name": name, "topic_id": topic_id}
+    cursor = db_connection.execute(sql, update_check)
+    return cursor.rowcount > 0
+
+def delete_topic(db_connection, topic_id):
+    sql = get_query("delete_topic")
+    update_check = {"topic_id": topic_id}
+    cursor = db_connection.execute(sql, update_check)
+    return cursor.rowcount > 0
+
+
+
+
