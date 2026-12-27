@@ -226,5 +226,147 @@ LEFT JOIN attempts as a
 WHERE q.is_active = 1
 AND a.attempt_id IS NULL;
 
-
 -- Analytics
+
+-- name: get_overall_performance
+SELECT
+    COUNT(*) AS total_attempts,
+    COALESCE(SUM(correctness), 0) AS correct_attempts,
+    COALESCE(ROUND(AVG(correctness) * 100, 2), 0) AS accuracy_percentage,
+    COALESCE(ROUND(AVG(confidence_level), 2), 0) AS avg_confidence,
+    COALESCE(ROUND(AVG(response_time), 2), 0) AS avg_response_time
+FROM attempts;
+
+-- name: get_topic_performance
+SELECT
+    t.topic_id, t.name AS topic_name,
+    COUNT(*) AS total_attempts,
+    COALESCE(SUM(a.correctness), 0) AS correct_attempts,
+    COALESCE(ROUND(AVG(a.correctness) * 100, 2), 0) AS accuracy_percentage,
+    COALESCE(ROUND(AVG(a.confidence_level), 2), 0) AS avg_confidence,
+    COALESCE(ROUND(AVG(a.response_time), 2), 0) AS avg_response_time
+FROM topics AS t
+INNER JOIN questions AS q
+    ON q.topic_id = t.topic_id
+INNER JOIN attempts AS a
+    ON q.question_id = a.question_id
+GROUP BY t.topic_id, t.name
+ORDER BY accuracy_percentage ASC, topic_name ASC;
+
+-- name: get_question_performance
+SELECT
+    q.question_id, t.name AS topic_name, q.prompt,
+    COUNT(*) AS total_attempts,
+    COALESCE(SUM(a.correctness), 0) AS correct_attempts,
+    COALESCE(ROUND(AVG(a.correctness) * 100, 2), 0) AS accuracy_percentage,
+    COALESCE(ROUND(AVG(a.confidence_level), 2), 0) AS avg_confidence,
+    COALESCE(ROUND(AVG(a.response_time), 2), 0) AS avg_response_time
+FROM questions AS q
+INNER JOIN topics AS t
+    ON q.topic_id = t.topic_id
+INNER JOIN attempts AS a
+    ON q.question_id = a.question_id
+WHERE is_active = 1
+GROUP BY q.question_id, t.name, q.prompt
+HAVING COUNT(*) >= :min_attempts
+ORDER BY accuracy_percentage ASC, total_attempts DESC;
+
+-- name: get_high_confidence_mistakes
+SELECT
+    a.attempt_id, q.question_id, t.name AS topic_name, q.prompt,
+    a.submitted_answer, q.reference_answer, a.confidence_level, a.attempted_at
+FROM attempts AS a
+INNER JOIN questions AS q
+    ON q.question_id = a.question_id
+INNER JOIN topics AS t
+    ON q.topic_id = t.topic_id
+WHERE a.correctness = 0
+AND confidence_level >= :confidence_threshold
+AND is_active = 1
+ORDER BY confidence_level DESC, attempted_at DESC;
+
+-- name: get_confidence_accuracy
+SELECT
+    CASE
+        WHEN confidence_level >= :high_threshold THEN 'High'
+        WHEN confidence_level >= :medium_threshold THEN 'Medium'
+        ELSE 'Low'
+    END AS confidence_group,
+    COUNT(*) AS total_attempts,
+    COALESCE(SUM(a.correctness), 0) AS correct_attempts,
+    COALESCE(ROUND(AVG(a.correctness) * 100, 2), 0) AS accuracy_percentage,
+    COALESCE(ROUND(AVG(a.confidence_level), 2), 0) AS avg_confidence
+FROM attempts AS a
+GROUP BY confidence_group
+ORDER BY avg_confidence DESC;
+
+-- name: get_daily_performance
+SELECT DATE(attempted_at) AS study_date,
+    COUNT(*) AS total_attempts,
+    COALESCE(SUM(a.correctness), 0) AS correct_attempts,
+    COALESCE(ROUND(AVG(a.correctness) * 100, 2), 0) AS accuracy_percentage,
+    COALESCE(ROUND(AVG(a.confidence_level), 2), 0) AS avg_confidence,
+    COALESCE(ROUND(AVG(a.response_time), 2), 0) AS avg_response_time
+FROM attempts AS a
+WHERE DATE(a.attempted_at) BETWEEN :start_date AND :end_date
+GROUP BY DATE(attempted_at)
+ORDER BY study_date ASC;
+
+-- name: get_topic_progress
+SELECT t.topic_id, t.name AS topic_name,
+COUNT(DISTINCT q.question_id) AS total_questions,
+COUNT(DISTINCT a.question_id) AS attempted_questions,
+COUNT(DISTINCT q.question_id) - COUNT(DISTINCT a.question_id)
+AS unattempted_questions
+FROM topics AS t
+
+LEFT JOIN questions AS q
+    ON t.topic_id = q.topic_id
+    AND is_active = 1
+LEFT JOIN attempts AS a
+    ON q.question_id = a.question_id
+GROUP BY t.topic_id, t.name
+ORDER BY t.name ASC;
+
+-- name: get_performance_trends
+WITH previous_period AS (
+    SELECT
+            COUNT(*) AS total_attempts,
+            AVG(a.correctness) * 100 AS accuracy_percentage,
+            AVG(a.confidence_level) AS avg_confidence,
+            AVG(a.response_time) AS avg_response_time
+    FROM attempts AS a
+    WHERE Date(attempted_at) BETWEEN :previous_start_date AND :previous_end_date
+),
+current_period AS (
+    SELECT
+            COUNT(*) AS total_attempts,
+            AVG(a.correctness) * 100 AS accuracy_percentage,
+            AVG(a.confidence_level) AS avg_confidence,
+            AVG(a.response_time) AS avg_response_time
+    FROM attempts AS a
+    WHERE Date(attempted_at) BETWEEN :current_start_date AND :current_end_date
+)
+SELECT
+    p.total_attempts AS previous_total_attempts,
+    c.total_attempts AS current_total_attempts,
+    c.total_attempts - p.total_attempts AS attempts_change,
+
+    ROUND(p.accuracy_percentage, 2) AS previous_accuracy_percentage,
+    ROUND(c.accuracy_percentage, 2) AS current_accuracy_percentage,
+    ROUND(c.accuracy_percentage - p.accuracy_percentage, 2)
+    AS accuracy_percentage_change,
+
+    ROUND(p.avg_confidence, 2) AS previous_avg_confidence,
+    ROUND(c.avg_confidence, 2) AS current_avg_confidence,
+    ROUND(c.avg_confidence - p.avg_confidence, 2)
+    AS avg_confidence_change,
+
+    ROUND(p.avg_response_time, 2) AS previous_avg_response_time,
+    ROUND(c.avg_response_time, 2) AS current_avg_response_time,
+    ROUND(c.avg_response_time - p.avg_response_time, 2)
+    AS avg_response_time_change
+
+FROM previous_period AS p
+CROSS JOIN current_period AS c;
+
