@@ -86,11 +86,76 @@ FROM questions
 WHERE is_active = 0
 ORDER BY question_id ASC;
 
-
-
-
 -- Attempts
 
+-- name: insert_attempt
+INSERT INTO attempts (
+    question_id,
+    submitted_answer,
+    confidence_level,
+    correctness,
+    response_time,
+    next_due_date
+)
+VALUES (
+    :question_id,
+    :submitted_answer,
+    :confidence_level,
+    :correctness,
+    :response_time,
+    :next_due_date
+);
+
+-- name: get_attempt_by_id
+SELECT question_id,
+    submitted_answer,
+    confidence_level,
+    correctness,
+    response_time,
+    next_due_date,
+    attempt_id,
+    attempted_at
+FROM attempts
+WHERE attempt_id = :attempt_id;
+
+-- name: get_attempts_by_question
+SELECT question_id,
+    submitted_answer,
+    confidence_level,
+    correctness,
+    response_time,
+    next_due_date,
+    attempt_id,
+    attempted_at
+FROM attempts
+WHERE question_id = :question_id
+ORDER BY attempted_at DESC, attempt_id DESC;
+
+-- name: get_recent_attempts
+SELECT question_id,
+    submitted_answer,
+    confidence_level,
+    correctness,
+    response_time,
+    next_due_date,
+    attempt_id,
+    attempted_at
+FROM attempts
+ORDER BY attempted_at DESC, attempt_id DESC
+LIMIT :limit;
+
+-- name: get_attempts_by_date_range
+SELECT question_id,
+    submitted_answer,
+    confidence_level,
+    correctness,
+    response_time,
+    next_due_date,
+    attempt_id,
+    attempted_at
+FROM attempts
+WHERE Date(attempted_at) BETWEEN :start_date AND :end_date
+ORDER BY attempted_at DESC, attempt_id DESC;
 
 -- Review Schedules
 
