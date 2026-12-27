@@ -159,5 +159,72 @@ ORDER BY attempted_at DESC, attempt_id DESC;
 
 -- Review Schedules
 
+-- name: upsert_review_schedule
+INSERT INTO review_schedules (
+    question_id,
+    next_due_date,
+    review_interval,
+    consecutive_correct
+)
+VALUES (
+    :question_id,
+    :next_due_date,
+    :review_interval,
+    :consecutive_correct
+)
+ON CONFLICT(question_id)
+DO UPDATE SET
+    next_due_date = excluded.next_due_date,
+    review_interval = excluded.review_interval,
+    consecutive_correct = excluded.consecutive_correct;
+    
+-- name: get_review_schedule
+SELECT question_id, next_due_date, review_interval, consecutive_correct
+FROM review_schedules
+WHERE question_id = :question_id;
+
+-- name: get_due_questions
+SELECT q.question_id,
+    q.topic_id,
+    q.prompt,
+    q.reference_answer,
+    rs.next_due_date,
+    rs.review_interval,
+    rs.consecutive_correct
+FROM questions AS q
+INNER JOIN review_schedules AS rs
+    ON q.question_id = rs.question_id
+WHERE q.is_active = 1
+AND rs.next_due_date <= :current_date
+ORDER BY rs.next_due_date ASC, q.question_id ASC;
+
+-- name: get_new_questions
+SELECT q.question_id,
+    q.topic_id,
+    q.prompt,
+    q.reference_answer
+FROM questions AS q
+LEFT JOIN attempts AS a
+    ON q.question_id = a.question_id
+WHERE q.is_active = 1
+AND a.attempt_id is NULL
+ORDER BY q.question_id ASC;
+
+-- name: get_due_question_count
+SELECT COUNT(*) AS due_count
+FROM questions AS q
+INNER JOIN review_schedules as rs
+    ON q.question_id = rs.question_id
+WHERE q.is_active = 1
+AND next_due_date <= :current_date;
+
+-- name: get_new_question_count
+SELECT COUNT(*) AS new_count
+FROM questions AS q
+LEFT JOIN attempts as a
+    ON q.question_id = a.question_id
+WHERE q.is_active = 1
+AND a.attempt_id IS NULL;
+
 
 -- Analytics
