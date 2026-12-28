@@ -66,7 +66,8 @@ UPDATE questions
 SET topic_id = :topic_id,
     prompt = :prompt,
     reference_answer = :reference_answer
-WHERE question_id = :question_id;
+WHERE question_id = :question_id
+AND is_active = 1;
 
 -- name: deactivate_question
 UPDATE questions

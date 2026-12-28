@@ -73,10 +73,51 @@ def update_topic(db_connection, topic_id, name):
 
 def delete_topic(db_connection, topic_id):
     sql = get_query("delete_topic")
-    update_check = {"topic_id": topic_id}
-    cursor = db_connection.execute(sql, update_check)
+    parameters = {"topic_id": topic_id}
+    cursor = db_connection.execute(sql, parameters)
     return cursor.rowcount > 0
 
+# Questions
 
+def insert_question(db_connection, topic_id, prompt, reference_answer):
+    sql = get_query("insert_question")
+    parameters = {"topic_id": topic_id, "prompt": prompt, "reference_answer": reference_answer}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.lastrowid
 
+def get_questions_by_topic(db_connection, topic_id):
+    sql = get_query("get_questions_by_topic")
+    parameters = {"topic_id": topic_id}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
 
+def get_question_by_id(db_connection, question_id):
+    sql = get_query("get_question_by_id")
+    parameters = {"question_id": question_id}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchone()
+
+def update_question(db_connection, question_id, topic_id, prompt, reference_answer):
+    sql = get_query("update_question")
+    parameters = {"question_id": question_id, 
+                  "topic_id": topic_id, "prompt": prompt, 
+                  "reference_answer": reference_answer}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.rowcount > 0
+
+def deactivate_question(db_connection, question_id):
+    sql = get_query("deactivate_question")
+    parameters = {"question_id": question_id}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.rowcount > 0
+
+def reactivate_question(db_connection, question_id):
+    sql = get_query("reactivate_question")
+    parameters = {"question_id": question_id}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.rowcount > 0
+
+def get_archived_questions(db_connection):
+    sql = get_query("get_archived_questions")
+    cursor = db_connection.execute(sql)
+    return cursor.fetchall()
