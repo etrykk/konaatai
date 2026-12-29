@@ -13,7 +13,8 @@ from database.repositories import (load_queries, get_query, insert_topic,
                                   reactivate_question, get_archived_questions,
                                   insert_attempt, get_attempt_by_id,
                                   get_attempts_by_question, get_recent_attempts,
-                                  get_attempts_by_date_range)
+                                  get_attempts_by_date_range, upsert_review_schedule,
+                                  get_review_schedule)
 from textwrap import dedent
 from datetime import datetime, timezone
 from database.connection import initialize_database
@@ -1367,3 +1368,173 @@ def test_get_attempts_by_date_range_reversed(temp_db):
     with pytest.raises(ValueError, match="Start date cannot be later"):
         get_attempts_by_date_range(temp_db, start_date="2026-02-01", 
                                    end_date="2026-01-01")
+        
+# All upsert review schedule tests
+
+def test_upsert_review_schedule_insert(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    review = upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05", 
+                           review_interval=3, consecutive_correct=2)
+    assert review is True
+    query = """
+    SELECT question_id, next_due_date, review_interval, consecutive_correct
+    FROM review_schedules
+    WHERE question_id = ?
+    """
+    cursor = temp_db.execute(query, (q_one,))
+    row = cursor.fetchone()
+    expected_tuple = (
+        q_one, "2026-01-05", 3, 2
+        )
+    assert row == expected_tuple
+    
+def test_upsert_review_schedule_update(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05", 
+                           review_interval=3, consecutive_correct=2)
+    review_two = upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-12", 
+                           review_interval=7, consecutive_correct=3)
+    assert review_two is True
+    query = """
+    SELECT question_id, next_due_date, review_interval, consecutive_correct
+    FROM review_schedules
+    WHERE question_id = ?
+    """
+    cursor = temp_db.execute(query, (q_one,))
+    rows = cursor.fetchall()
+    expected_list = [(q_one, "2026-01-12", 7, 3)]
+    assert rows == expected_list
+
+def test_upsert_review_schedule_missing_question(temp_db):
+    initialize_database(temp_db)
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+        upsert_review_schedule(temp_db, question_id=999, next_due_date="2026-01-05", 
+                               review_interval=3, consecutive_correct=2)
+    
+@pytest.mark.parametrize("review_interval", [
+    0,
+    -1,
+    -7,
+    -100
+])
+def test_upsert_review_schedule_invalid_interval(temp_db, review_interval):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05",
+                       review_interval=review_interval, consecutive_correct=2)
+
+@pytest.mark.parametrize("consecutive_correct", [
+    -1,
+    -5,
+    -100,
+])
+def test_upsert_review_schedule_invalid_consecutive_correct(temp_db, consecutive_correct):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05",
+                       review_interval=3, consecutive_correct=consecutive_correct)
+
+
+def test_upsert_review_schedule_valid_boundaries(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    review = upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05", 
+                           review_interval=1, consecutive_correct=0)
+    assert review is True
+    query = """
+    SELECT question_id, next_due_date, review_interval, consecutive_correct
+    FROM review_schedules
+    WHERE question_id = ?
+    """
+    cursor = temp_db.execute(query, (q_one,))
+    rows = cursor.fetchall()
+    expected_list = [(q_one, "2026-01-05", 1, 0)]
+    assert rows == expected_list
+
+@pytest.mark.parametrize("next_due_date", [
+    "2025-02-29",
+    "2026-04-31",
+    "2026-13-01",
+    "2026-00-10",
+    "12/25/2026",
+    "invalid",
+    "",
+])
+def test_upsert_review_schedule_invalid_next_due_date(temp_db, next_due_date):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+        upsert_review_schedule(temp_db, q_one, next_due_date=next_due_date,
+                       review_interval=3, consecutive_correct=0)
+        
+@pytest.mark.parametrize("null_column", [
+    "next_due_date",
+    "review_interval",
+    "consecutive_correct",
+])
+def test_upsert_review_schedule_null_values(temp_db, null_column):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    correct_column = {
+        "question_id": q_one,
+        "next_due_date": "2025-02-28",
+        "review_interval": 1,
+        "consecutive_correct": 1,
+    }
+    correct_column[null_column] = None
+    with pytest.raises(sqlite3.IntegrityError, match = "NOT NULL constraint failed"):
+        upsert_review_schedule(temp_db, **correct_column)
+
+def test_upsert_review_schedule_rollback(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05", 
+                           review_interval=3, consecutive_correct=2)
+    temp_db.commit()
+    review = upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-12", 
+                           review_interval=7, consecutive_correct=3)
+    assert review is True
+    temp_db.rollback()
+    query = r"""
+    SELECT question_id, next_due_date, review_interval, consecutive_correct
+    FROM review_schedules
+    WHERE question_id = ?;
+    """
+    cursor = temp_db.execute(query, (q_one,))
+    row = cursor.fetchone()
+    expected_tuple = (q_one, "2026-01-05", 3, 2)
+    assert row == expected_tuple
+
+# All get review schedule tests
+
+def test_get_review_schedule(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05", 
+                           review_interval=3, consecutive_correct=2)
+    upsert_review_schedule(temp_db, q_two, next_due_date="2026-01-12", 
+                           review_interval=7, consecutive_correct=3)
+    row = get_review_schedule(temp_db, q_two)
+    expected = (q_two, "2026-01-12", 7, 3)
+    assert row == expected
+    
+def test_get_review_schedule_missing(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    row = get_review_schedule(temp_db, q_one)
+    assert row is None

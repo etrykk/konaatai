@@ -123,6 +123,8 @@ def get_archived_questions(db_connection):
     cursor = db_connection.execute(sql)
     return cursor.fetchall()
 
+# Attempts
+
 def insert_attempt(db_connection, question_id, submitted_answer, confidence_level, 
                    correctness, response_time, next_due_date):
     sql = get_query("insert_attempt")
@@ -171,3 +173,20 @@ def get_attempts_by_date_range(db_connection, start_date, end_date):
     cursor = db_connection.execute(sql, parameters)
     return cursor.fetchall()
 
+# Review Schedules
+
+def upsert_review_schedule(db_connection, question_id, next_due_date,
+                           review_interval, consecutive_correct):
+    sql = get_query("upsert_review_schedule")
+    parameters = {"question_id": question_id,
+                  "next_due_date": next_due_date,
+                  "review_interval": review_interval,
+                  "consecutive_correct": consecutive_correct}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.rowcount > 0
+
+def get_review_schedule(db_connection, question_id):
+    sql = get_query("get_review_schedule")
+    parameters = {"question_id": question_id}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchone()
