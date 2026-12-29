@@ -4,6 +4,7 @@
 
 from config import QUERIES_PATH
 from functools import lru_cache
+from datetime import date
 
 def _store_query(all_queries, current_query, current_sql_lines):
     sql = "\n".join(current_sql_lines).strip()
@@ -121,3 +122,52 @@ def get_archived_questions(db_connection):
     sql = get_query("get_archived_questions")
     cursor = db_connection.execute(sql)
     return cursor.fetchall()
+
+def insert_attempt(db_connection, question_id, submitted_answer, confidence_level, 
+                   correctness, response_time, next_due_date):
+    sql = get_query("insert_attempt")
+    parameters = {"question_id": question_id,
+                  "submitted_answer": submitted_answer,
+                  "confidence_level": confidence_level,
+                  "correctness": correctness,
+                  "response_time": response_time,
+                  "next_due_date": next_due_date}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.lastrowid
+
+def get_attempt_by_id(db_connection, attempt_id):
+    sql = get_query("get_attempt_by_id")
+    parameters = {"attempt_id": attempt_id}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchone()
+
+def get_attempts_by_question(db_connection, question_id):
+    sql = get_query("get_attempts_by_question")
+    parameters = {"question_id": question_id}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+
+def get_recent_attempts(db_connection, limit=10):
+    if limit < 0:
+        raise ValueError("Recent attempt limit should not be less than 0.")
+    sql = get_query("get_recent_attempts")
+    parameters = {"limit": limit}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+
+def get_attempts_by_date_range(db_connection, start_date, end_date):
+    try:
+        parsed_start = date.fromisoformat(start_date)
+        parsed_end = date.fromisoformat(end_date)
+    except ValueError:
+        raise ValueError("Start date or end date are in an invalid format.")
+    if parsed_start.isoformat() != start_date or parsed_end.isoformat() != end_date:
+        raise ValueError("Dates must use the YYYY-MM-DD format.")
+    if parsed_start > parsed_end:
+        raise ValueError("Start date cannot be later than the end date.")
+    sql = get_query("get_attempts_by_date_range")
+    parameters = {"start_date": start_date,
+                  "end_date": end_date}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+

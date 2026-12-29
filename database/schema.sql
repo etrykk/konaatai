@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS attempts(
     CHECK(confidence_level BETWEEN 0 AND 100),
     correctness INTEGER NOT NULL
     CHECK(correctness IN (0, 1)),
+    -- Response time in seconds
     response_time REAL NOT NULL
     CHECK(response_time >= 0),
     attempted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

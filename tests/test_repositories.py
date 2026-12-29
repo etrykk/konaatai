@@ -10,12 +10,16 @@ from database.repositories import (load_queries, get_query, insert_topic,
                                   update_topic, delete_topic, insert_question,
                                   get_questions_by_topic, get_question_by_id,
                                   update_question, deactivate_question,
-                                  reactivate_question, get_archived_questions)
+                                  reactivate_question, get_archived_questions,
+                                  insert_attempt, get_attempt_by_id,
+                                  get_attempts_by_question, get_recent_attempts,
+                                  get_attempts_by_date_range)
 from textwrap import dedent
+from datetime import datetime, timezone
 from database.connection import initialize_database
 
-# Edit: all topic variable names are randomly chosen from the
-# and don't have any meaning outside of that, through the testing
+# Edit: all topic variable names are randomly chosen from the show lucky star
+# and don't have any meaning outside of that. Through the testing,
 # variable names were changed a few times but I don't feel like fixing it.
 # They mostly stay consistent through each set of tests, but I am so tired
 # of writing tests :,)
@@ -850,3 +854,516 @@ def test_get_archived_questions_reactivated(temp_db):
     expected = [(q_two, hiyori_id, "x", "d")]
     assert check == expected
 
+# All insert attempt tests
+
+def test_insert_attempt(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    submitted_ans = "choco"
+    confidence_lvl = 80
+    correctness = 0
+    response_time = 5.6
+    next_due_date = "2009-05-02"
+    attempt_id = insert_attempt(
+        temp_db, q_one, submitted_ans, confidence_lvl,
+        correctness, response_time, next_due_date
+    )
+    query = r"""
+    SELECT question_id, submitted_answer, confidence_level,
+           correctness, response_time, next_due_date
+    FROM attempts
+    WHERE attempt_id = ?;
+    """
+    cursor = temp_db.execute(query, (attempt_id,))
+    row = cursor.fetchone()
+    expected_tuple = (
+        q_one, submitted_ans, confidence_lvl,
+        correctness, response_time, next_due_date
+        )    
+    assert row == expected_tuple
+        
+def test_insert_attempt_timestamp(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    submitted_ans = "choco"
+    confidence_lvl = 80
+    correctness = 0
+    response_time = 5.6
+    next_due_date = "2009-05-02"
+    start_time = datetime.now(timezone.utc).replace(microsecond=0)
+    attempt_id = insert_attempt(
+        temp_db, q_one, submitted_ans, confidence_lvl,
+        correctness, response_time, next_due_date
+    )
+    end_time = datetime.now(timezone.utc).replace(microsecond=0)
+    query = r"""
+    SELECT attempted_at
+    FROM attempts
+    WHERE attempt_id = ?;
+    """
+    cursor = temp_db.execute(query, (attempt_id,))
+    row = cursor.fetchone()
+    date = datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    assert start_time <= date <= end_time
+    
+def test_insert_attempt_missing_question(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    id_fake = q_one + 1
+    submitted_ans = "choco"
+    confidence_lvl = 80
+    correctness = 0
+    response_time = 5.6
+    next_due_date = "2009-05-02"
+    with pytest.raises(sqlite3.IntegrityError, match = "FOREIGN KEY constraint failed"):
+        insert_attempt(temp_db, id_fake, submitted_ans, confidence_lvl,
+                       correctness, response_time, next_due_date)
+      
+@pytest.mark.parametrize("submitted_answer", [
+    "",
+    " ",
+    "\t",
+    "\n",
+    "\r",
+    " \t\n\r"
+])
+def test_insert_attempt_invalid_submitted_answer(temp_db, submitted_answer):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    confidence_lvl = 80
+    correctness = 0
+    response_time = 5.6
+    next_due_date = "2009-05-02"
+    with pytest.raises(sqlite3.IntegrityError, match = "CHECK constraint failed"):
+        insert_attempt(temp_db, q_one, submitted_answer, confidence_lvl,
+                       correctness, response_time, next_due_date)
+
+@pytest.mark.parametrize("correctness", [
+    -1,
+    2,
+    50,
+    100
+])
+def test_insert_attempt_invalid_correctness(temp_db, correctness):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    submitted_ans = "choco"
+    confidence_lvl = 80
+    response_time = 5.6
+    next_due_date = "2009-05-02"
+    with pytest.raises(sqlite3.IntegrityError, match = "CHECK constraint failed"):
+        insert_attempt(temp_db, q_one, submitted_ans, confidence_lvl,
+                       correctness, response_time, next_due_date)
+
+@pytest.mark.parametrize("confidence_level", [
+    -1,
+    101,
+    -100,
+    200
+])
+def test_insert_attempt_invalid_confidence_level(temp_db, confidence_level):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    submitted_ans = "choco"
+    correctness = 0
+    response_time = 5.6
+    next_due_date = "2009-05-02"
+    with pytest.raises(sqlite3.IntegrityError, match = "CHECK constraint failed"):
+        insert_attempt(temp_db, q_one, submitted_ans, confidence_level,
+                       correctness, response_time, next_due_date)
+
+@pytest.mark.parametrize("response_time", [
+    -0.01,
+    -1,
+    -60.5,
+])
+def test_insert_attempt_invalid_response_time(temp_db, response_time):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    submitted_ans = "choco"
+    confidence_lvl = 80
+    correctness = 0
+    next_due_date = "2009-05-02"
+    with pytest.raises(sqlite3.IntegrityError, match = "CHECK constraint failed"):
+        insert_attempt(temp_db, q_one, submitted_ans, confidence_lvl,
+                       correctness, response_time, next_due_date)
+
+@pytest.mark.parametrize("confidence_level, correctness, response_time", [
+    (0, 0, 0.0),
+    (100, 1, 0.01),
+])
+def test_insert_attempt_valid_boundaries(temp_db, confidence_level, correctness,
+                                         response_time):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    submitted_ans = "choco"
+    next_due_date = "2009-05-02"
+    attempt_id = insert_attempt(temp_db, q_one, submitted_ans, confidence_level,
+                   correctness, response_time, next_due_date)
+    query = r"""
+    SELECT question_id, submitted_answer, confidence_level,
+           correctness, response_time, next_due_date
+    FROM attempts
+    WHERE attempt_id = ?;
+    """
+    cursor = temp_db.execute(query, (attempt_id,))
+    row = cursor.fetchone()
+    expected_tuple = (
+        q_one, submitted_ans, confidence_level,
+        correctness, response_time, next_due_date
+        )    
+    assert row == expected_tuple
+
+@pytest.mark.parametrize("next_due_date", [
+    "2025-02-29",
+    "2026-04-31",
+    "2026-13-01",
+    "2026-00-10",
+    "12/25/2026",
+    "invalid",
+    "",
+])
+def test_insert_attempt_invalid_next_due_date(temp_db, next_due_date):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    submitted_ans = "choco"
+    confidence_lvl = 80
+    correctness = 0
+    response_time = 5.6
+    with pytest.raises(sqlite3.IntegrityError, match = "CHECK constraint failed"):
+        insert_attempt(temp_db, q_one, submitted_ans, confidence_lvl,
+                       correctness, response_time, next_due_date)
+
+@pytest.mark.parametrize("null_column", [
+    "question_id",
+    "submitted_answer",
+    "confidence_level",
+    "correctness",
+    "response_time",
+    "next_due_date"
+])
+def test_insert_attempt_null_values(temp_db, null_column):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    correct_column = {
+        "question_id": q_one,
+        "submitted_answer": "choco",
+        "confidence_level": 80,
+        "correctness": 0,
+        "response_time": 5.6,
+        "next_due_date": "2009-05-02"
+    }
+    correct_column[null_column] = None
+    with pytest.raises(sqlite3.IntegrityError, match = "NOT NULL constraint failed"):
+        insert_attempt(temp_db, **correct_column)
+        
+def test_insert_attempt_rollback(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    temp_db.commit()
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    temp_db.rollback()
+    query = r"""
+    SELECT attempt_id
+    FROM attempts
+    WHERE attempt_id = ?;
+    """
+    cursor = temp_db.execute(query, (one_at,))
+    row = cursor.fetchone()
+    assert row is None
+    
+# All get attempt by id tests
+
+def test_get_attempt_by_id(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    expected_tuple = (
+        q_one, "z", 90,
+        0, 5.6, "2009-05-02", two_at
+        )
+    row = get_attempt_by_id(temp_db, two_at)
+    assert row[:7] == expected_tuple
+    
+def test_get_attempt_by_id_missing(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    dif_id = one_at + 1
+    miss = get_attempt_by_id(temp_db, dif_id)
+    assert miss is None
+    
+# All get attempts by question tests
+
+def test_get_attempts_by_question(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="xd", 
+                   confidence_level=67, correctness=0, response_time=6.6,
+                   next_due_date="2009-05-02")
+    rows = get_attempts_by_question(temp_db, q_one)
+    attempts = [row[6] for row in rows]
+    expected_list = [two_at, one_at]
+    assert attempts == expected_list
+
+def test_get_attempts_by_question_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    rows = get_attempts_by_question(temp_db, q_one)
+    assert rows == []
+    
+def test_get_attempts_by_question_ordering(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-02 12:00:00", one_at))
+    temp_db.execute(query, ("2026-01-01 12:00:00", two_at))
+    rows = get_attempts_by_question(temp_db, q_one)
+    attempts = [row[6] for row in rows]
+    expected_list = [one_at, two_at]
+    assert attempts == expected_list
+
+def test_get_attempts_by_question_same_timestamp(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-02 12:00:00", one_at))
+    temp_db.execute(query, ("2026-01-02 12:00:00", two_at))
+    rows = get_attempts_by_question(temp_db, q_one)
+    attempts = [row[6] for row in rows]
+    expected_list = [two_at, one_at]
+    assert attempts == expected_list
+    
+# All get recent attempts tests
+
+def test_get_recent_attempts(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    thre_at = insert_attempt(temp_db, q_two, submitted_answer="xd", 
+                   confidence_level=67, correctness=0, response_time=6.6,
+                   next_due_date="2009-05-02")
+    rows = get_recent_attempts(temp_db, limit=2)
+    attempts = [row[6] for row in rows]
+    expected_list = [thre_at, two_at]
+    assert attempts == expected_list
+    
+def test_get_recent_attempts_default_limit(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    atm_id = []
+    for i in range(12):
+        atm = insert_attempt(temp_db, q_one, submitted_answer="z",
+                       confidence_level=90, correctness=0, response_time=6.7, 
+                       next_due_date="2009-05-02")
+        atm_id.append(atm)
+    rows = get_recent_attempts(temp_db)
+    attempts = [row[6] for row in rows]
+    expected_list = atm_id[::-1][:10]
+    assert attempts == expected_list
+    
+def test_get_recent_attempts_empty(temp_db):
+    initialize_database(temp_db)
+    recent = get_recent_attempts(temp_db)
+    assert recent == []
+
+
+def test_get_recent_attempts_exceeds_available(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    rows = get_recent_attempts(temp_db, limit=20)
+    attempts = [row[6] for row in rows]
+    expected_list = [two_at, one_at]
+    assert attempts == expected_list
+
+def test_get_recent_attempts_zero_limit(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    recent = get_recent_attempts(temp_db, limit=0)
+    assert recent == []
+
+@pytest.mark.parametrize("limit", [
+    -1,
+    -10,
+    -10000,
+])
+def test_get_recent_attempts_negative_limit(temp_db, limit):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Recent attempt limit"):
+        get_recent_attempts(temp_db, limit)
+        
+# All get attempts by date range tests
+
+def test_get_attempts_by_date_range(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    thre_at = insert_attempt(temp_db, q_one, submitted_answer="xd", 
+                   confidence_level=67, correctness=0, response_time=6.6,
+                   next_due_date="2009-05-02")
+    four_at = insert_attempt(temp_db, q_one, submitted_answer="sd", 
+                   confidence_level=67, correctness=0, response_time=6.6,
+                   next_due_date="2009-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-01 12:00:00", one_at))
+    temp_db.execute(query, ("2026-01-02 12:00:00", two_at))
+    temp_db.execute(query, ("2026-01-03 12:00:00", thre_at))
+    temp_db.execute(query, ("2026-01-04 12:00:00", four_at))
+    rows = get_attempts_by_date_range(temp_db, "2026-01-02", "2026-01-03")
+    attempts = [row[6] for row in rows]
+    expected_list = [thre_at, two_at]
+    assert attempts == expected_list
+
+def test_get_attempts_by_date_range_same_day(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    two_at = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    thre_at = insert_attempt(temp_db, q_one, submitted_answer="xd", 
+                   confidence_level=67, correctness=0, response_time=6.6,
+                   next_due_date="2009-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-01 00:00:00", one_at))
+    temp_db.execute(query, ("2026-01-01 23:59:59", two_at))
+    temp_db.execute(query, ("2026-01-02 00:00:00", thre_at))
+    rows = get_attempts_by_date_range(temp_db, "2026-01-01", "2026-01-01")
+    attempts = [row[6] for row in rows]
+    expected_list = [two_at, one_at]
+    assert attempts == expected_list
+
+def test_get_attempts_by_date_range_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_at = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-01 12:00:00", one_at))
+    rows = get_attempts_by_date_range(temp_db, "2026-02-01", "2026-02-28")
+    assert rows == []
+
+@pytest.mark.parametrize("start_date, end_date", [
+    ("2026-02-29", "2026-03-01"),
+    ("2026-02-01", "2026-02-29"),
+    ("2026-13-01", "2026-12-31"),
+    ("2026-01-01", "2026-04-31"),
+    ("invalid", "2026-01-01"),
+    ("2026-01-01", "")
+])
+def test_get_attempts_by_date_range_invalid_dates(temp_db, start_date, end_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="invalid format"):
+        get_attempts_by_date_range(temp_db, start_date, end_date)
+
+@pytest.mark.parametrize("start_date, end_date", [
+    ("20260101", "2026-01-31"),
+    ("2026-01-01", "20260131"),
+    ("2026-W02-1", "2026-01-31"),
+    ("2026-01-01", "2026-W03-1"),
+])
+def test_get_attempts_by_date_range_invalid_format(temp_db, start_date, end_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        get_attempts_by_date_range(temp_db, start_date, end_date)
+        
+def test_get_attempts_by_date_range_reversed(temp_db):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Start date cannot be later"):
+        get_attempts_by_date_range(temp_db, start_date="2026-02-01", 
+                                   end_date="2026-01-01")
