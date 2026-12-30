@@ -3,8 +3,26 @@
 # Purpose: Test learning logic, review scheduling, scoring & study sessions
 
 import pytest
+import sqlite3
 from learning.scheduler import (calculate_consecutive_correct, calculate_review_interval,
                                 calculate_next_due_date)
+from learning.sessions import (_get_current_consecutive_correct,
+                               _calculate_review_schedule,
+                               _validate_active_question,
+                               record_attempt)
+from database.connection import initialize_database
+from database.repositories import (insert_topic, insert_question, upsert_review_schedule,
+                                   deactivate_question, get_attempt_by_id,
+                                   get_review_schedule, get_attempts_by_question,
+                                   get_question_by_id)
+
+@pytest.fixture()
+def sample_question(temp_db):
+    initialize_database(temp_db)
+    topic_id = insert_topic(temp_db, name="miyuki")
+    question_id = insert_question(temp_db, topic_id, prompt="Does Miyuki wear glasses",
+                                  reference_answer="yes")
+    return question_id
 
 # All calculate consecutive correct tests
 
@@ -246,3 +264,298 @@ def test_calculate_next_due_date_invalid_interval_type(review_interval):
     with pytest.raises(TypeError, match="Review interval must be an integer"):
         calculate_next_due_date(current_date="2026-01-15",
                                 review_interval=review_interval)
+    
+# All get current consecutive correct tests
+
+def test_get_current_consecutive_correct_no_schedule(temp_db, sample_question):
+    question_id = sample_question
+    correct_ques_count = _get_current_consecutive_correct(temp_db, question_id)
+    assert correct_ques_count == 0
+    
+@pytest.mark.parametrize("review_interval, consecutive_correct", [
+    (1, 0),
+    (3, 2),
+    (7, 5)
+])
+def test_get_current_consecutive_correct_existing_schedule(temp_db,
+                                                           review_interval,
+                                                           consecutive_correct,
+                                                           sample_question):
+    question_id = sample_question
+    upsert_review_schedule(temp_db, question_id, next_due_date="2026-01-08",
+                           review_interval=review_interval,
+                           consecutive_correct=consecutive_correct)
+    correct_ques_count = _get_current_consecutive_correct(temp_db, question_id)
+    assert correct_ques_count == consecutive_correct
+    
+# All calculate review schedule 
+
+@pytest.mark.parametrize("current_consecutive_correct, expected_schedule", [
+    (0, ("2026-01-02", 1, 1)),
+    (1, ("2026-01-04", 3, 2)),
+    (2, ("2026-01-08", 7, 3)),
+    (3, ("2026-01-08", 7, 4)),
+    (5, ("2026-01-08", 7, 6))
+    ])
+def test_calculate_review_schedule_correct_answer(current_consecutive_correct,
+                                                  expected_schedule):
+    schedule = _calculate_review_schedule(current_consecutive_correct, correctness=1,
+                                          current_date="2026-01-01")
+    assert schedule == expected_schedule
+
+@pytest.mark.parametrize("current_consecutive_correct", [
+    0,
+    1,
+    2,
+    3,
+    5
+    ])
+def test_calculate_review_schedule_incorrect_answer(current_consecutive_correct):
+    schedule = _calculate_review_schedule(current_consecutive_correct, correctness=0,
+                                          current_date="2026-01-01")
+    expected_schedule =  ("2026-01-02", 1, 0)
+    assert schedule == expected_schedule
+
+@pytest.mark.parametrize("current_consecutive_correct, correctness, current_date, expected_schedule", [
+    (1, 1, "2026-12-30", ("2027-01-02", 3, 2)),
+    (2, 1, "2028-02-23", ("2028-03-01", 7, 3)),
+    (5, 0, "2026-04-30", ("2026-05-01", 1, 0))
+    ])
+def test_calculate_review_schedule_date_boundaries(current_consecutive_correct,
+                                                   correctness,
+                                                   current_date,
+                                                   expected_schedule
+                                                   ):
+    schedule = _calculate_review_schedule(current_consecutive_correct, correctness,
+                                          current_date)
+    assert schedule == expected_schedule
+
+@pytest.mark.parametrize("current_consecutive_correct, correctness, current_date, expected_message", [
+    (-1, 1, "2026-01-01", "Current consecutive correct cannot be negative"),
+    (1, 2, "2026-01-01", "Correctness must be 0 or 1"),
+    (1, 1, "2026-02-29", "Date is in an invalid format")
+    ])
+def test_calculate_review_schedule_invalid_values(current_consecutive_correct,
+                                                   correctness,
+                                                   current_date,
+                                                   expected_message):
+    with pytest.raises(ValueError, match=expected_message):
+        _calculate_review_schedule(current_consecutive_correct, correctness,
+                                   current_date)
+
+@pytest.mark.parametrize("current_consecutive_correct, correctness, current_date, expected_message", [
+    ("1", 1, "2026-01-01", "Current consecutive correct must be an integer"),
+    (1, True, "2026-01-01", "Correctness must be an integer"),
+    (1, 1, None, "Current date must be a string")
+    ])
+def test_calculate_review_schedule_invalid_types(current_consecutive_correct,
+                                                 correctness,
+                                                 current_date,
+                                                 expected_message):
+    with pytest.raises(TypeError, match=expected_message):
+        _calculate_review_schedule(current_consecutive_correct, correctness,
+                                   current_date)
+
+# All validate active question tests
+
+def test_validate_active_question_active(temp_db, sample_question):
+    question_id = sample_question
+    is_active = _validate_active_question(temp_db, question_id)
+    assert is_active is None
+    
+def test_validate_active_question_archived(temp_db, sample_question):
+    question_id = sample_question
+    deactivate_question(temp_db, question_id)
+    with pytest.raises(ValueError, match="Cannot record an attempt for an archived question"):
+        _validate_active_question(temp_db, question_id)
+        
+def test_validate_active_question_nonexistent(temp_db):
+    initialize_database(temp_db)
+    question_id = 999
+    with pytest.raises(ValueError, match="Question does not exist"):
+        _validate_active_question(temp_db, question_id)
+
+# All record attempt tests
+
+def test_record_attempt_first_correct_answer(temp_db, sample_question):
+    question_id = sample_question
+    temp_db.commit()
+    attempt_id = record_attempt(temp_db, question_id, submitted_answer="yes",
+                               confidence_level=85, correctness=1, response_time=4.5,
+                               current_date="2026-01-01")
+    attempt = get_attempt_by_id(temp_db, attempt_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    expected_attempt = (question_id, "yes", 85, 1, 4.5, "2026-01-02", attempt_id)
+    expected_schedule = (question_id, "2026-01-02", 1, 1)
+    assert attempt_id > 0 
+    assert attempt[:7] == expected_attempt
+    assert review_schedule == expected_schedule
+    assert not temp_db.in_transaction
+    
+def test_record_attempt_consecutive_correct_answers(temp_db, sample_question):
+    question_id = sample_question
+    temp_db.commit()
+    first_attempt_id = record_attempt(temp_db, question_id, submitted_answer="yes",
+                               confidence_level=85, correctness=1, response_time=4.5,
+                               current_date="2026-01-01")
+    second_attempt_id = record_attempt(temp_db, question_id, submitted_answer="yes",
+                               confidence_level=90, correctness=1, response_time=3.0,
+                               current_date="2026-01-02")
+    first_attempt = get_attempt_by_id(temp_db, first_attempt_id)
+    second_attempt = get_attempt_by_id(temp_db, second_attempt_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    expected_schedule = (question_id, "2026-01-05", 3, 2)
+    assert first_attempt_id != second_attempt_id 
+    assert first_attempt[5] == "2026-01-02"
+    assert second_attempt[5] == "2026-01-05"
+    assert review_schedule == expected_schedule
+    assert not temp_db.in_transaction
+
+def test_record_attempt_incorrect_answer_resets_schedule(temp_db, sample_question):
+    question_id = sample_question
+    upsert_review_schedule(temp_db, question_id, next_due_date="2026-01-05", 
+                           review_interval=3, consecutive_correct=2)
+    temp_db.commit()
+    attempt_id = record_attempt(temp_db, question_id, submitted_answer="no",
+                                confidence_level=80, correctness=0, response_time=4.0,
+                                current_date="2026-01-05")
+    attempt = get_attempt_by_id(temp_db, attempt_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    expected_attempt = (question_id, "no", 80, 0, 4.0, "2026-01-06", attempt_id)
+    expected_schedule = (question_id, "2026-01-06", 1, 0)
+    assert attempt[:7] == expected_attempt
+    assert review_schedule == expected_schedule
+    assert not temp_db.in_transaction
+
+def test_record_attempt_archived_question(temp_db, sample_question):
+    question_id = sample_question
+    deactivate_question(temp_db, question_id)
+    temp_db.commit()
+    with pytest.raises(ValueError, match="Cannot record an attempt for an archived question"):
+        record_attempt(temp_db, question_id, submitted_answer="yes",
+                       confidence_level=85, correctness=1, response_time=4.5,
+                       current_date="2026-01-01")
+    attempts = get_attempts_by_question(temp_db, question_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    assert attempts == []
+    assert review_schedule is None
+    assert not temp_db.in_transaction
+
+def test_record_attempt_nonexistent_question(temp_db):
+    initialize_database(temp_db)
+    question_id = 999
+    with pytest.raises(ValueError, match="Question does not exist"):
+        record_attempt(temp_db, question_id, submitted_answer="yes",
+                       confidence_level=85, correctness=1, response_time=4.5,
+                       current_date="2026-01-01")
+    attempts = get_attempts_by_question(temp_db, question_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    assert attempts == []
+    assert review_schedule is None
+    assert not temp_db.in_transaction
+
+def test_record_attempt_active_transaction(temp_db, sample_question):
+    question_id = sample_question
+    assert temp_db.in_transaction
+    with pytest.raises(RuntimeError, match="Cannot record an attempt during an active transaction"):
+        record_attempt(temp_db, question_id, submitted_answer="yes",
+                       confidence_level=85, correctness=1, response_time=4.5,
+                       current_date="2026-01-01")
+    assert temp_db.in_transaction
+    question = get_question_by_id(temp_db, question_id)
+    assert question is not None
+    attempts = get_attempts_by_question(temp_db, question_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    assert attempts == []
+    assert review_schedule is None
+    temp_db.rollback()
+    question = get_question_by_id(temp_db, question_id)
+    assert question is None
+
+def test_record_attempt_rolls_back_on_schedule_failure(temp_db, sample_question,
+                                                       monkeypatch):
+    question_id = sample_question
+    upsert_review_schedule(temp_db, question_id, next_due_date="2026-01-05",
+                           review_interval=3, consecutive_correct=2)
+    temp_db.commit()
+    def failed_upsert(*args, **kwargs):
+        return False
+    monkeypatch.setattr("learning.sessions.upsert_review_schedule", failed_upsert)
+    with pytest.raises(RuntimeError, match="Failed to save the review schedule"):
+        record_attempt(temp_db, question_id, submitted_answer="yes",
+                       confidence_level=85, correctness=1, response_time=4.5,
+                       current_date="2026-01-01")
+    attempts = get_attempts_by_question(temp_db, question_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    expected_schedule =  (question_id, "2026-01-05", 3, 2)
+    assert attempts == []
+    assert review_schedule == expected_schedule
+    assert not temp_db.in_transaction
+    
+def test_record_attempt_rolls_back_on_insert_failure(temp_db, sample_question,):
+    question_id = sample_question
+    temp_db.commit()
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed: confidence_level BETWEEN 0 AND 100"):
+        record_attempt(temp_db, question_id, submitted_answer="yes",
+                       confidence_level=101, correctness=1, response_time=4.5,
+                       current_date="2026-01-01")
+    attempts = get_attempts_by_question(temp_db, question_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    assert attempts == []
+    assert review_schedule is None
+    assert not temp_db.in_transaction
+
+def test_record_attempt_rolls_back_after_schedule_update(temp_db, sample_question,
+                                                       monkeypatch):
+    question_id = sample_question
+    upsert_review_schedule(temp_db, question_id, next_due_date="2026-01-05",
+                           review_interval=3, consecutive_correct=2)
+    temp_db.commit()
+    def failed_schedule_update(*args, **kwargs):
+        upsert_review_schedule(*args, **kwargs)
+        raise sqlite3.OperationalError("Simulated schedule error")
+    monkeypatch.setattr("learning.sessions.upsert_review_schedule", failed_schedule_update)
+    with pytest.raises(sqlite3.OperationalError, match="Simulated schedule error"):
+        record_attempt(temp_db, question_id, submitted_answer="yes",
+                       confidence_level=85, correctness=1, response_time=4.5,
+                       current_date="2026-01-05")
+    attempts = get_attempts_by_question(temp_db, question_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    expected_schedule =  (question_id, "2026-01-05", 3, 2)
+    assert attempts == []
+    assert review_schedule == expected_schedule
+    assert not temp_db.in_transaction
+
+def test_record_attempt_succeeds_after_rollback(temp_db, sample_question):
+    question_id = sample_question
+    temp_db.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        record_attempt(temp_db, question_id, submitted_answer="yes",
+                       confidence_level=101, correctness=1, response_time=4.5,
+                       current_date="2026-01-01")
+    assert not temp_db.in_transaction
+    attempt_id = record_attempt(temp_db, question_id, submitted_answer="yes",
+                                confidence_level=85, correctness=1, response_time=4.5,
+                                current_date="2026-01-01")
+    attempts = get_attempts_by_question(temp_db, question_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    expected_schedule = (question_id, "2026-01-02", 1, 1)
+    assert attempt_id > 0
+    assert len(attempts) == 1
+    assert review_schedule == expected_schedule
+    assert not temp_db.in_transaction
+
+def test_record_attempt_first_incorrect_answer(temp_db, sample_question):
+    question_id = sample_question
+    temp_db.commit()
+    attempt_id = record_attempt(temp_db, question_id, submitted_answer="no",
+                                confidence_level=40, correctness=0, response_time=6.5,
+                                current_date="2026-01-01")
+    attempt = get_attempt_by_id(temp_db, attempt_id)
+    review_schedule = get_review_schedule(temp_db, question_id)
+    expected_attempt = (question_id, "no", 40, 0, 6.5, "2026-01-02", attempt_id)
+    expected_schedule =  (question_id, "2026-01-02", 1, 0)
+    assert attempt_id > 0
+    assert attempt[:7] == expected_attempt
+    assert review_schedule == expected_schedule
+    assert not temp_db.in_transaction
