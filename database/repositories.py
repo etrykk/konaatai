@@ -2,7 +2,7 @@
 # Date: 12/27/2026
 # Purpose: Load SQL queries & manage database operations
 
-from config import QUERIES_PATH
+from config import QUERIES_PATH, CONFIDENCE_THRESHOLD, MEDIUM_CONFIDENCE_THRESHOLD
 from functools import lru_cache
 from datetime import date
 
@@ -20,6 +20,12 @@ def _validate_date(date_string):
     if parsed_date.isoformat() != date_string:
         raise ValueError("Dates must use the YYYY-MM-DD format.")
     return parsed_date
+
+def _validate_date_range(start_date, end_date):
+    parsed_start = _validate_date(start_date)
+    parsed_end = _validate_date(end_date)
+    if parsed_start > parsed_end:
+        raise ValueError("Start date cannot be later than the end date.")
 
 @lru_cache(maxsize=1)
 def load_queries():
@@ -167,10 +173,7 @@ def get_recent_attempts(db_connection, limit=10):
     return cursor.fetchall()
 
 def get_attempts_by_date_range(db_connection, start_date, end_date):
-    parsed_start = _validate_date(start_date)
-    parsed_end = _validate_date(end_date)
-    if parsed_start > parsed_end:
-        raise ValueError("Start date cannot be later than the end date.")
+    _validate_date_range(start_date, end_date)
     sql = get_query("get_attempts_by_date_range")
     parameters = {"start_date": start_date,
                   "end_date": end_date}
@@ -221,6 +224,8 @@ def get_new_question_count(db_connection):
     row = cursor.fetchone()
     return row[0]
 
+# Analytics
+
 def get_overall_performance(db_connection):
     sql = get_query("get_overall_performance")
     cursor = db_connection.execute(sql)
@@ -231,3 +236,70 @@ def get_topic_performance(db_connection):
     sql = get_query("get_topic_performance")
     cursor = db_connection.execute(sql)
     return cursor.fetchall()
+
+def get_question_performance(db_connection, min_attempts=3):
+    if min_attempts < 1:
+        raise ValueError("At least one attempt is required.")
+    sql = get_query("get_question_performance")
+    parameters = {"min_attempts": min_attempts}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+
+def get_high_confidence_mistakes(db_connection,
+                                 confidence_threshold=CONFIDENCE_THRESHOLD):
+    if not 0 <= confidence_threshold <= 100:
+        raise ValueError("Confidence threshold must be between 0 and 100.")
+    sql = get_query("get_high_confidence_mistakes")
+    parameters = {"confidence_threshold": confidence_threshold}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+
+def get_confidence_accuracy(db_connection,
+                            high_confidence_threshold=CONFIDENCE_THRESHOLD,
+                            medium_confidence_threshold=MEDIUM_CONFIDENCE_THRESHOLD):
+    if not 0 <= high_confidence_threshold <= 100:
+        raise ValueError("High confidence threshold must be between 0 and 100.")
+    if not 0 <= medium_confidence_threshold <= 100:
+        raise ValueError("Medium confidence threshold must be between 0 and 100.")
+    if medium_confidence_threshold >= high_confidence_threshold:
+        raise ValueError("Medium confidence threshold must be lower than the high confidence threshold.")
+    sql = get_query("get_confidence_accuracy")
+    parameters = {
+        "high_threshold": high_confidence_threshold,
+        "medium_threshold": medium_confidence_threshold
+    }
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+
+def get_daily_performance(db_connection, start_date, end_date):
+    _validate_date_range(start_date, end_date)
+    sql = get_query("get_daily_performance")
+    parameters = {"start_date": start_date,
+                  "end_date": end_date}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+
+def get_topic_progress(db_connection):
+    sql = get_query("get_topic_progress")
+    cursor = db_connection.execute(sql)
+    return cursor.fetchall()
+
+def get_performance_trends(db_connection,
+                           previous_start_date,
+                           previous_end_date,
+                           current_start_date,
+                           current_end_date
+                           ):
+    _validate_date_range(previous_start_date, previous_end_date)
+    _validate_date_range(current_start_date, current_end_date)
+    if previous_end_date >= current_start_date:
+        raise ValueError("Previous period must end before the current period begins.")
+    sql = get_query("get_performance_trends")
+    parameters = {
+        "previous_start_date": previous_start_date,
+        "previous_end_date": previous_end_date,
+        "current_start_date": current_start_date,
+        "current_end_date": current_end_date
+    }
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchone()

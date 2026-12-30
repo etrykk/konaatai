@@ -17,7 +17,10 @@ from database.repositories import (load_queries, get_query, insert_topic,
                                   get_review_schedule, get_due_questions,
                                   get_new_questions, get_due_question_count,
                                   get_new_question_count, get_overall_performance,
-                                  get_topic_performance)
+                                  get_topic_performance, get_question_performance,
+                                  get_high_confidence_mistakes, get_confidence_accuracy,
+                                  get_daily_performance, get_topic_progress,
+                                  get_performance_trends)
 from textwrap import dedent
 from datetime import datetime, timezone
 from database.connection import initialize_database
@@ -1863,3 +1866,716 @@ def test_get_topic_performance_empty(temp_db):
     initialize_database(temp_db)
     perf = get_topic_performance(temp_db)
     assert perf == []
+
+# All get question performance tests
+
+def test_get_question_performance(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="g", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=5.0,
+                   next_due_date="2027-05-02")
+    real_perf = get_question_performance(temp_db, min_attempts=2)
+    expected = [
+    (q_one, "hiyori", "a", 2, 1, 50.0, 80.0, 3.0),
+    (q_two, "hiyori", "z", 2, 2, 100.0, 85.0, 4.0)
+    ]
+    assert real_perf == expected
+    
+def test_get_question_performance_default_min_attempts(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="g", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=5.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=5.0,
+                   next_due_date="2027-05-02")
+    real_perf = get_question_performance(temp_db)
+    question_ids = [row[0] for row in real_perf]
+    assert question_ids == [q_one]
+    
+def test_get_question_performance_archived(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=5.0,
+                   next_due_date="2027-05-02")
+    deactivate_question(temp_db, q_one)
+    real_perf = get_question_performance(temp_db, min_attempts=1)
+    question_ids = [row[0] for row in real_perf]
+    assert question_ids == [q_two]
+    
+def test_get_question_performance_same_accuracy(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=5.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=5.0,
+                   next_due_date="2027-05-02")
+    real_perf = get_question_performance(temp_db, min_attempts=1)
+    question_ids = [row[0] for row in real_perf]
+    assert question_ids == [q_two, q_one]
+    
+@pytest.mark.parametrize("min_attempts", [
+    0,
+    -1,
+    -5,
+    -100
+])
+def test_get_question_performance_invalid_min_attempts(temp_db, min_attempts):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="At least one attempt"):
+        get_question_performance(temp_db, min_attempts)
+
+def test_get_question_performance_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    zero = get_question_performance(temp_db)
+    assert zero == []
+
+# All get high confidence mistakes tests
+
+def test_get_high_confidence_mistakes(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    first_id = insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=80, correctness=0, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="g", 
+                   confidence_level=79, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=95, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    four_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=0, response_time=5.0,
+                   next_due_date="2027-05-02")
+    real_mist = get_high_confidence_mistakes(temp_db)
+    attempt_ids = [row[0] for row in real_mist]
+    assert attempt_ids == [four_id, first_id]
+    
+def test_get_high_confidence_mistakes_custom_threshold(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=89, correctness=0, response_time=2.0,
+                   next_due_date="2027-05-02")
+    sec_id = insert_attempt(temp_db, q_one, submitted_answer="g", 
+                   confidence_level=90, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    thr_id = insert_attempt(temp_db, q_one, submitted_answer="z",
+                        confidence_level=95, correctness=0, response_time=3.0,
+                        next_due_date="2027-05-02")
+    real_mist = get_high_confidence_mistakes(temp_db, confidence_threshold=90)
+    attempt_ids = [row[0] for row in real_mist]
+    assert attempt_ids == [thr_id, sec_id]
+    
+def test_get_high_confidence_mistakes_archived(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=95, correctness=0, response_time=3.0,
+                   next_due_date="2027-05-02")
+    sec_id = insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=95, correctness=0, response_time=5.0,
+                   next_due_date="2027-05-02")
+    deactivate_question(temp_db, q_one)
+    real_mist = get_high_confidence_mistakes(temp_db)
+    attempt_ids = [row[0] for row in real_mist]
+    assert attempt_ids == [sec_id]
+
+def test_get_high_confidence_mistakes_same_confidence(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=95, correctness=0, response_time=3.0,
+                   next_due_date="2027-05-02")
+    sec_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=95, correctness=0, response_time=5.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    
+    temp_db.execute(query, ("2026-01-02 12:00:00", one_id))
+    temp_db.execute(query, ("2026-01-01 12:00:00", sec_id))
+    real_mist = get_high_confidence_mistakes(temp_db)
+    attempt_ids = [row[0] for row in real_mist]
+    assert attempt_ids == [one_id, sec_id]
+
+@pytest.mark.parametrize("confidence_threshold", [
+    -1,
+    -100,
+    101,
+    200
+])
+def test_get_high_confidence_mistakes_invalid_threshold(temp_db, confidence_threshold):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Confidence threshold must be between"):
+        get_high_confidence_mistakes(temp_db, confidence_threshold)
+        
+@pytest.mark.parametrize("confidence_threshold", [
+    0,
+    100
+])
+def test_get_high_confidence_mistakes_valid_boundaries(temp_db, confidence_threshold):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=confidence_threshold, correctness=0, response_time=3.0,
+                   next_due_date="2027-05-02")
+    real_mist = get_high_confidence_mistakes(temp_db, confidence_threshold)
+    attempt_id = [row[0] for row in real_mist]
+    assert attempt_id == [one_id]
+
+def test_get_high_confidence_mistakes_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=40, correctness=0, response_time=3.0,
+                   next_due_date="2027-05-02")
+    real_mist = get_high_confidence_mistakes(temp_db)
+    assert real_mist == []
+    
+# All get confidence accuracy tests
+
+def test_get_confidence_accuracy(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=49, correctness=0, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=50, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=79, correctness=0, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    real_acc = get_confidence_accuracy(temp_db)
+    expected_acc = [
+    ("High", 1, 1, 100.0, 80.0),
+    ("Medium", 2, 1, 50.0, 64.5),
+    ("Low", 1, 0, 0.0, 49.0)
+    ]
+    assert real_acc == expected_acc
+    
+def test_get_confidence_accuracy_custom_thresholds(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=55, correctness=0, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=85, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=95, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    real_acc = get_confidence_accuracy(temp_db, high_confidence_threshold=90,
+                                       medium_confidence_threshold=60)
+    expected_acc = [
+    ("High", 1, 1, 100.0, 95.0),
+    ("Medium", 1, 1, 100.0, 85.0),
+    ("Low", 1, 0, 0.0, 55.0)
+    ]
+    assert real_acc == expected_acc
+    
+@pytest.mark.parametrize("high_threshold", [
+    -1,
+    -100,
+    101,
+    200
+])
+def test_get_confidence_accuracy_invalid_high_threshold(temp_db, high_threshold):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="High confidence threshold must be between"):
+        get_confidence_accuracy(temp_db, high_confidence_threshold=high_threshold)
+        
+@pytest.mark.parametrize("medium_threshold", [
+    -1,
+    -100,
+    101,
+    200
+])
+def test_get_confidence_accuracy_invalid_medium_threshold(temp_db, medium_threshold):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Medium confidence threshold must be between"):
+        get_confidence_accuracy(temp_db, medium_confidence_threshold=medium_threshold)
+        
+@pytest.mark.parametrize("high_threshold, medium_threshold", [
+    (80, 80),
+    (50,80),
+    (0, 0),
+    (100, 100),
+    (20, 90)
+])
+def test_get_confidence_accuracy_invalid_threshold_order(temp_db, medium_threshold,
+                                                          high_threshold):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Medium confidence threshold must be lower"):
+        get_confidence_accuracy(temp_db, medium_confidence_threshold=medium_threshold,
+                                high_confidence_threshold=high_threshold)
+
+def test_get_confidence_accuracy_empty(temp_db):
+    initialize_database(temp_db)
+    acc = get_confidence_accuracy(temp_db)
+    assert acc == []
+    
+# All get daily performance tests 
+
+def test_get_daily_performance(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    sec_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    thr_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    
+    temp_db.execute(query, ("2026-01-01 09:00:00", one_id))
+    temp_db.execute(query, ("2026-01-01 15:00:00", sec_id))
+    temp_db.execute(query, ("2026-01-03 12:00:00", thr_id))
+    daily_perf = get_daily_performance(temp_db, "2026-01-01", "2026-01-03")
+    expected_perf = [
+        ("2026-01-01", 2, 1, 50.0, 80.0, 3.0),
+        ("2026-01-03", 1, 1, 100.0, 80.0, 3.0)
+    ]
+    assert daily_perf == expected_perf
+    
+def test_get_daily_performance_date_range(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    sec_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    thr_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    four_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    
+    temp_db.execute(query, ("2026-01-01 12:00:00", one_id))
+    temp_db.execute(query, ("2026-01-02 12:00:00", sec_id))
+    temp_db.execute(query, ("2026-01-03 12:00:00", thr_id))
+    temp_db.execute(query, ("2026-01-04 12:00:00", four_id))
+    daily_perf = get_daily_performance(temp_db, "2026-01-02", "2026-01-03")
+    study_dates = [row[0] for row in daily_perf]
+    assert study_dates == ["2026-01-02", "2026-01-03"]
+    
+def test_get_daily_performance_same_day(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    sec_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-02 00:00:00", one_id))
+    temp_db.execute(query, ("2026-01-02 23:59:59", sec_id))
+    daily_perf = get_daily_performance(temp_db, "2026-01-02", "2026-01-02")
+    assert len(daily_perf) == 1
+    assert daily_perf[0][0] == "2026-01-02"
+    assert daily_perf[0][1] == 2
+
+def test_get_daily_performance_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-02 00:00:00", one_id))
+    daily_perf = get_daily_performance(temp_db, "2026-02-01", "2026-02-28")
+    assert daily_perf == []
+
+@pytest.mark.parametrize("start_date, end_date", [
+    ("2026-02-29", "2026-03-01"),
+    ("2026-01-01", "2026-04-31"),
+    ("invalid", "2026-01-01"),
+    ("2026-01-01", "")
+])
+def test_get_daily_performance_invalid_dates(temp_db, start_date,
+                                             end_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="invalid format"):
+        get_daily_performance(temp_db, start_date=start_date,
+                              end_date=end_date)
+        
+@pytest.mark.parametrize("start_date, end_date", [
+    ("20260101", "2026-01-31"),
+    ("2026-01-01", "20260131"),
+    ("2026-W02-1", "2026-01-31"),
+    ("2026-01-01", "2026-W03-1"),
+])
+def test_get_daily_performance_invalid_format(temp_db, start_date,
+                                             end_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        get_daily_performance(temp_db, start_date=start_date,
+                              end_date=end_date)
+
+def test_get_daily_performance_reversed(temp_db):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Start date cannot be later"):
+        get_daily_performance(temp_db, start_date="2026-02-01",
+                              end_date="2026-01-01")
+
+# All get topic progress tests
+
+def test_get_topic_progress(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_question(temp_db, hiyori_id, prompt="l", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    prog = get_topic_progress(temp_db)
+    expected_prog = [(hiyori_id, "hiyori", 3, 2, 1)]
+    assert prog == expected_prog
+    
+def test_get_topic_progress_multiple_attempts(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    prog = get_topic_progress(temp_db)
+    expected_prog = [(hiyori_id, "hiyori", 2, 1, 1)]
+    assert prog == expected_prog
+    
+def test_get_topic_progress_archived(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="z", reference_answer="b")
+    insert_question(temp_db, hiyori_id, prompt="x", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    deactivate_question(temp_db, q_one)
+    prog = get_topic_progress(temp_db)
+    expected_prog = [(hiyori_id, "hiyori", 2, 1, 1)]
+    assert prog == expected_prog
+    
+def test_get_topic_progress_without_questions(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    prog = get_topic_progress(temp_db)
+    expected_prog = [(hiyori_id, "hiyori", 0, 0, 0)]
+    assert prog == expected_prog
+    
+def test_get_topic_progress_ordering(temp_db):
+    initialize_database(temp_db)
+    insert_topic(temp_db, "konata")
+    insert_topic(temp_db, "hiyori")
+    insert_topic(temp_db, "akari")
+    prog = get_topic_progress(temp_db)
+    topic_names = [row[1] for row in prog]
+    assert topic_names == ["akari", "hiyori", "konata"]
+    
+def test_get_topic_progress_empty(temp_db):
+    initialize_database(temp_db)
+    prog = get_topic_progress(temp_db)
+    assert prog == []
+
+# All performance trends tests
+
+def test_get_performance_trends(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=60, correctness=0, response_time=6.0,
+                   next_due_date="2027-05-02")
+    sec_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=80, correctness=1, response_time=4.0,
+                   next_due_date="2027-05-02")
+    thr_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    four_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=100, correctness=1, response_time=1.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    temp_db.execute(query, ("2026-01-01 12:00:00", one_id))
+    temp_db.execute(query, ("2026-01-02 12:00:00", sec_id))
+    temp_db.execute(query, ("2026-01-03 12:00:00", thr_id))
+    temp_db.execute(query, ("2026-01-04 12:00:00", four_id))
+    perf_trend = get_performance_trends(temp_db,
+                                        previous_start_date="2026-01-01",
+                                        previous_end_date="2026-01-02",
+                                        current_start_date="2026-01-03",
+                                        current_end_date="2026-01-04"
+                                        )
+    expected = (
+        2, 2, 0,
+        50.0, 100.0, 50.0,
+        70.0, 95.0, 25.0,
+        5.0, 2.0, -3.0
+    )
+    assert perf_trend == expected
+
+def test_get_performance_trends_empty(temp_db):
+    initialize_database(temp_db)
+    perf_trend = get_performance_trends(temp_db,
+                                        previous_start_date="2026-01-01",
+                                        previous_end_date="2026-01-02",
+                                        current_start_date="2026-01-03",
+                                        current_end_date="2026-01-04"
+                                        )
+    expected = (
+        0, 0, 0,
+        None, None, None,
+        None, None, None,
+        None, None, None
+    )
+    assert perf_trend == expected
+
+def test_get_performance_trends_empty_previous_period(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    
+    temp_db.execute(query, ("2026-01-03 12:00:00", one_id))
+    perf_trend = get_performance_trends(temp_db,
+                                        previous_start_date="2026-01-01",
+                                        previous_end_date="2026-01-02",
+                                        current_start_date="2026-01-03",
+                                        current_end_date="2026-01-04"
+                                        )
+    expected = (
+        0, 1, 1,
+        None, 100.0, None,
+        None, 90.0, None,
+        None, 3.0, None
+    )
+    assert perf_trend == expected
+    
+def test_get_performance_trends_empty_current_period(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    one_id = insert_attempt(temp_db, q_one, submitted_answer="z", 
+                   confidence_level=90, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    query = """
+    UPDATE attempts
+    SET attempted_at = ?
+    WHERE attempt_id = ?;
+    """
+    
+    temp_db.execute(query, ("2026-01-01 12:00:00", one_id))
+    perf_trend = get_performance_trends(temp_db,
+                                        previous_start_date="2026-01-01",
+                                        previous_end_date="2026-01-02",
+                                        current_start_date="2026-01-03",
+                                        current_end_date="2026-01-04"
+                                        )
+    expected = (
+        1, 0, -1,
+        100.0, None, None,
+        90.0, None, None,
+        3.0, None, None
+    )
+    assert perf_trend == expected
+
+@pytest.mark.parametrize("previous_end_date, current_start_date", [
+    ("2026-01-05", "2026-01-05"),
+    ("2026-01-07", "2026-01-03"),
+    ("2026-01-09", "2026-01-02")
+])
+def test_get_performance_trends_overlapping_periods(temp_db,
+                                                    previous_end_date,
+                                                    current_start_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Previous period must end before"):
+        get_performance_trends(temp_db,
+                               previous_start_date="2026-01-01",
+                               previous_end_date=previous_end_date,
+                               current_start_date=current_start_date,
+                               current_end_date="2026-01-10"
+                               )
+
+def test_get_performance_trends_reversed_periods(temp_db):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Previous period must end before"):
+        get_performance_trends(temp_db,
+                               previous_start_date="2026-01-05",
+                               previous_end_date="2026-01-06",
+                               current_start_date="2026-01-01",
+                               current_end_date="2026-01-02"
+                               )
+
+@pytest.mark.parametrize("previous_start_date, previous_end_date, current_start_date, current_end_date", [
+    ("2026-01-05", "2026-01-01", "2026-01-06", "2026-01-10"),
+    ("2026-01-01", "2026-01-05", "2026-01-10", "2026-01-06")
+])
+def test_get_performance_trends_reversed_dates(temp_db,
+                                               previous_start_date,
+                                               previous_end_date,
+                                               current_start_date,
+                                               current_end_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Start date cannot be later than the end date"):
+        get_performance_trends(temp_db,
+                               previous_start_date=previous_start_date,
+                               previous_end_date=previous_end_date,
+                               current_start_date=current_start_date,
+                               current_end_date=current_end_date
+                               )
+
+@pytest.mark.parametrize("previous_start_date, previous_end_date, current_start_date, current_end_date", [
+    ("2026-02-30", "2026-03-05", "2026-03-06", "2026-03-10"),
+    ("2026-02-01", "2026-02-30", "2026-03-06", "2026-03-10"),
+    ("2026-02-01", "2026-02-05", "2026-02-30", "2026-03-10"),
+    ("2026-02-01", "2026-02-05", "2026-03-06", "2026-03-32")
+])
+def test_get_performance_trends_invalid_dates(temp_db,
+                                               previous_start_date,
+                                               previous_end_date,
+                                               current_start_date,
+                                               current_end_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Date is in an invalid format"):
+        get_performance_trends(temp_db,
+                               previous_start_date=previous_start_date,
+                               previous_end_date=previous_end_date,
+                               current_start_date=current_start_date,
+                               current_end_date=current_end_date
+                               )
+
+@pytest.mark.parametrize("previous_start_date, previous_end_date, current_start_date, current_end_date", [
+    ("20260101", "2026-01-05", "2026-01-06", "2026-01-10"),
+    ("2026-01-01", "20260105", "2026-01-06", "2026-01-10"),
+    ("2026-01-01", "2026-01-05", "20260106", "2026-01-10"),
+    ("2026-01-01", "2026-01-05", "2026-01-06", "20260110")
+])
+def test_get_performance_trends_invalid_format(temp_db,
+                                               previous_start_date,
+                                               previous_end_date,
+                                               current_start_date,
+                                               current_end_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="Dates must use the YYYY-MM-DD format"):
+        get_performance_trends(temp_db,
+                               previous_start_date=previous_start_date,
+                               previous_end_date=previous_end_date,
+                               current_start_date=current_start_date,
+                               current_end_date=current_end_date
+                               )

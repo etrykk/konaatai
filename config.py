@@ -30,6 +30,7 @@ ASSETS_DIR = BASE_DIR / "assets"
 
 # Constants
 CONFIDENCE_THRESHOLD = 80
+MEDIUM_CONFIDENCE_THRESHOLD = 50
 DEFAULT_REVIEW_INTERVALS = (1, 3, 7)
 
 def initialize_directories():
