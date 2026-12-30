@@ -14,7 +14,9 @@ from database.repositories import (load_queries, get_query, insert_topic,
                                   insert_attempt, get_attempt_by_id,
                                   get_attempts_by_question, get_recent_attempts,
                                   get_attempts_by_date_range, upsert_review_schedule,
-                                  get_review_schedule)
+                                  get_review_schedule, get_due_questions,
+                                  get_new_questions, get_due_question_count,
+                                  get_new_question_count)
 from textwrap import dedent
 from datetime import datetime, timezone
 from database.connection import initialize_database
@@ -1538,3 +1540,224 @@ def test_get_review_schedule_missing(temp_db):
     q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
     row = get_review_schedule(temp_db, q_one)
     assert row is None
+    
+# All get due questions tests
+
+def test_get_due_questions(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    q_thr = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-10", 
+                           review_interval=3, consecutive_correct=2)
+    upsert_review_schedule(temp_db, q_two, next_due_date="2026-01-05", 
+                           review_interval=7, consecutive_correct=3)
+    upsert_review_schedule(temp_db, q_thr, next_due_date="2026-01-15", 
+                           review_interval=3, consecutive_correct=2)
+    rows = get_due_questions(temp_db, "2026-01-10")
+    questions = [row[0] for row in rows]
+    expected_list = [q_two, q_one]
+    assert questions == expected_list
+    
+def test_get_due_questions_archived(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2024-01-10", 
+                           review_interval=3, consecutive_correct=2)
+    upsert_review_schedule(temp_db, q_two, next_due_date="2024-01-05", 
+                           review_interval=7, consecutive_correct=3)
+    deactivate_question(temp_db, q_one)
+    rows = get_due_questions(temp_db, "2026-01-10")
+    questions = [row[0] for row in rows]
+    expected_list = [q_two]
+    assert questions == expected_list
+    
+def test_get_due_questions_without_schedule(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05", 
+                           review_interval=3, consecutive_correct=2)
+    rows = get_due_questions(temp_db, "2026-01-10")
+    questions = [row[0] for row in rows]
+    expected_list = [q_one]
+    assert questions == expected_list
+    
+def test_get_due_questions_same_date(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-05", 
+                           review_interval=3, consecutive_correct=2)
+    upsert_review_schedule(temp_db, q_two, next_due_date="2026-01-05", 
+                           review_interval=7, consecutive_correct=3)
+    rows = get_due_questions(temp_db, "2026-01-10")
+    questions = [row[0] for row in rows]
+    expected_list = [q_one, q_two]
+    assert questions == expected_list
+
+def test_get_due_questions_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-15", 
+                           review_interval=3, consecutive_correct=2)
+    rows = get_due_questions(temp_db, "2026-01-10")
+    assert rows == []
+    
+@pytest.mark.parametrize("current_date", [
+    "2026-02-29",
+    "2026-13-01",
+    "2026-04-31",
+    "invalid",
+    "",
+])
+def test_get_due_questions_invalid_date(temp_db, current_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="invalid format"):
+        get_due_questions(temp_db, current_date)
+        
+@pytest.mark.parametrize("current_date", [
+    "20260105",
+    "2026-W02-1"
+])
+def test_get_due_questions_invalid_format(temp_db, current_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        get_due_questions(temp_db, current_date)
+        
+# All get new questions tests
+
+def test_get_new_questions(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    q_thr = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_two, submitted_answer="d",
+               confidence_level=90, correctness=1,
+               response_time=5.6, next_due_date="2026-01-10")
+    rows = get_new_questions(temp_db)
+    questions = [row[0] for row in rows]
+    expected_list = [q_one, q_thr]
+    assert questions == expected_list
+    
+def test_get_new_questions_archived(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    deactivate_question(temp_db, q_one)
+    rows = get_new_questions(temp_db)
+    questions = [row[0] for row in rows]
+    expected_list = [q_two]
+    assert questions == expected_list
+    
+def test_get_new_questions_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="d",
+               confidence_level=90, correctness=1,
+               response_time=5.6, next_due_date="2026-01-10")
+    rows = get_new_questions(temp_db)
+    assert rows == []
+    
+# All due question count tests
+
+def test_get_due_question_count(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    q_thr = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-10", 
+                           review_interval=3, consecutive_correct=2)
+    upsert_review_schedule(temp_db, q_two, next_due_date="2026-01-05", 
+                           review_interval=7, consecutive_correct=3)
+    upsert_review_schedule(temp_db, q_thr, next_due_date="2026-01-15", 
+                           review_interval=3, consecutive_correct=2)
+    count = get_due_question_count(temp_db, "2026-01-10")
+    assert count == 2
+    
+def test_get_due_question_count_archived(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2024-01-10", 
+                           review_interval=3, consecutive_correct=2)
+    upsert_review_schedule(temp_db, q_two, next_due_date="2024-01-05", 
+                           review_interval=7, consecutive_correct=3)
+    deactivate_question(temp_db, q_one)
+    count = get_due_question_count(temp_db, "2026-01-10")
+    assert count == 1
+
+def test_get_due_question_count_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    upsert_review_schedule(temp_db, q_one, next_due_date="2026-01-15", 
+                           review_interval=3, consecutive_correct=2)
+    count = get_due_question_count(temp_db, "2026-01-10")
+    assert count == 0
+    
+@pytest.mark.parametrize("current_date", [
+    "2026-02-29",
+    "2026-13-01",
+    "2026-04-31",
+    "invalid",
+    "",
+])
+def test_get_due_question_count_invalid_date(temp_db, current_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="invalid format"):
+        get_due_question_count(temp_db, current_date)
+        
+@pytest.mark.parametrize("current_date", [
+    "20260105",
+    "2026-W02-1"
+])
+def test_get_due_question_count_invalid_format(temp_db, current_date):
+    initialize_database(temp_db)
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        get_due_question_count(temp_db, current_date)
+
+# All get new question count tests
+
+def test_get_new_question_count(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_two, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    count = get_new_question_count(temp_db)
+    assert count == 2
+    
+def test_get_new_question_count_archived(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    deactivate_question(temp_db, q_one)
+    count = get_new_question_count(temp_db)
+    assert count == 1
+
+def test_get_new_question_count_empty(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=0, response_time=5.6,
+                   next_due_date="2009-05-02")
+    count = get_new_question_count(temp_db)
+    assert count == 0
+

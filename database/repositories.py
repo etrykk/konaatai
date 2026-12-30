@@ -12,6 +12,15 @@ def _store_query(all_queries, current_query, current_sql_lines):
         raise ValueError(f"{current_query} query has no SQL statement.")
     all_queries[current_query] = sql
 
+def _validate_date(date_string):
+    try:
+        parsed_date = date.fromisoformat(date_string)
+    except ValueError:
+        raise ValueError("Date is in an invalid format.")
+    if parsed_date.isoformat() != date_string:
+        raise ValueError("Dates must use the YYYY-MM-DD format.")
+    return parsed_date
+
 @lru_cache(maxsize=1)
 def load_queries():
     query_info = QUERIES_PATH.read_text(encoding="utf-8")
@@ -158,13 +167,8 @@ def get_recent_attempts(db_connection, limit=10):
     return cursor.fetchall()
 
 def get_attempts_by_date_range(db_connection, start_date, end_date):
-    try:
-        parsed_start = date.fromisoformat(start_date)
-        parsed_end = date.fromisoformat(end_date)
-    except ValueError:
-        raise ValueError("Start date or end date are in an invalid format.")
-    if parsed_start.isoformat() != start_date or parsed_end.isoformat() != end_date:
-        raise ValueError("Dates must use the YYYY-MM-DD format.")
+    parsed_start = _validate_date(start_date)
+    parsed_end = _validate_date(end_date)
     if parsed_start > parsed_end:
         raise ValueError("Start date cannot be later than the end date.")
     sql = get_query("get_attempts_by_date_range")
@@ -190,3 +194,29 @@ def get_review_schedule(db_connection, question_id):
     parameters = {"question_id": question_id}
     cursor = db_connection.execute(sql, parameters)
     return cursor.fetchone()
+
+def get_due_questions(db_connection, current_date):
+    _validate_date(current_date)
+    sql = get_query("get_due_questions")
+    parameters = {"current_date": current_date}
+    cursor = db_connection.execute(sql, parameters)
+    return cursor.fetchall()
+
+def get_new_questions(db_connection):
+    sql = get_query("get_new_questions")
+    cursor = db_connection.execute(sql)
+    return cursor.fetchall()
+
+def get_due_question_count(db_connection, current_date):
+    _validate_date(current_date)
+    sql = get_query("get_due_question_count")
+    parameters = {"current_date": current_date}
+    cursor = db_connection.execute(sql, parameters)
+    row = cursor.fetchone()
+    return row[0]
+
+def get_new_question_count(db_connection):
+    sql = get_query("get_new_question_count")
+    cursor = db_connection.execute(sql)
+    row = cursor.fetchone()
+    return row[0]
