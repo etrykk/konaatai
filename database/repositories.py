@@ -220,3 +220,14 @@ def get_new_question_count(db_connection):
     cursor = db_connection.execute(sql)
     row = cursor.fetchone()
     return row[0]
+
+def get_overall_performance(db_connection):
+    sql = get_query("get_overall_performance")
+    cursor = db_connection.execute(sql)
+    row = cursor.fetchone()
+    return row
+
+def get_topic_performance(db_connection):
+    sql = get_query("get_topic_performance")
+    cursor = db_connection.execute(sql)
+    return cursor.fetchall()

@@ -16,7 +16,8 @@ from database.repositories import (load_queries, get_query, insert_topic,
                                   get_attempts_by_date_range, upsert_review_schedule,
                                   get_review_schedule, get_due_questions,
                                   get_new_questions, get_due_question_count,
-                                  get_new_question_count)
+                                  get_new_question_count, get_overall_performance,
+                                  get_topic_performance)
 from textwrap import dedent
 from datetime import datetime, timezone
 from database.connection import initialize_database
@@ -1761,3 +1762,104 @@ def test_get_new_question_count_empty(temp_db):
     count = get_new_question_count(temp_db)
     assert count == 0
 
+# All overall performance tests
+
+def test_get_overall_performance(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, hiyori_id, prompt="x", reference_answer="d")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=1, response_time=2.5,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="a", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="a", 
+                   confidence_level=75, correctness=1, response_time=3.5,
+                   next_due_date="2027-05-02")
+    over_perf = get_overall_performance(temp_db)
+    expected_perf = (3, 2, 66.67, 78.33, 3.33)
+    assert over_perf == expected_perf
+    
+def test_get_overall_performance_empty(temp_db):
+    initialize_database(temp_db)
+    over_perf = get_overall_performance(temp_db)
+    expected_perf = (0, 0, 0, 0, 0)
+    assert over_perf == expected_perf
+    
+@pytest.mark.parametrize("correctness, expected_accuracy", [
+    (0, 0.0),
+    (1, 100.0)
+])
+def test_get_overall_performance_accuracy_boundaries(temp_db, correctness, 
+                                                     expected_accuracy):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=correctness, response_time=2.5,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=correctness, response_time=2.5,
+                   next_due_date="2027-05-02")
+    over_perf = get_overall_performance(temp_db)
+    assert over_perf[2] == expected_accuracy
+    
+# All get topic performance tests
+
+def test_get_topic_performance(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    konata_id = insert_topic(temp_db, "konata")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, konata_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=70, correctness=0, response_time=4.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="a", 
+                   confidence_level=80, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    t_perf = get_topic_performance(temp_db)
+    expected_perf = [
+        (hiyori_id, "hiyori", 2, 1, 50.0, 80.0, 3.0),
+        (konata_id, "konata", 1, 1, 100.0, 80.0, 3.0)
+    ]
+    assert t_perf == expected_perf
+    
+def test_get_topic_performance_without_attempts(temp_db):
+    initialize_database(temp_db)
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    konata_id = insert_topic(temp_db, "konata")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    insert_question(temp_db, konata_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=1, response_time=2.0,
+                   next_due_date="2027-05-02")
+    t_perf = get_topic_performance(temp_db)
+    topic_ids = [row[0] for row in t_perf]
+    assert topic_ids == [hiyori_id]
+    
+def test_get_topic_performance_same_accuracy(temp_db):
+    initialize_database(temp_db)
+    konata_id = insert_topic(temp_db, "konata")
+    hiyori_id = insert_topic(temp_db, "hiyori")
+    q_one = insert_question(temp_db, hiyori_id, prompt="a", reference_answer="b")
+    q_two = insert_question(temp_db, konata_id, prompt="a", reference_answer="b")
+    insert_attempt(temp_db, q_one, submitted_answer="a", 
+                   confidence_level=90, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    insert_attempt(temp_db, q_two, submitted_answer="a", 
+                   confidence_level=90, correctness=1, response_time=3.0,
+                   next_due_date="2027-05-02")
+    t_perf = get_topic_performance(temp_db)
+    topic_names = [row[1] for row in t_perf]
+    assert topic_names == ["hiyori", "konata"]
+    
+def test_get_topic_performance_empty(temp_db):
+    initialize_database(temp_db)
+    perf = get_topic_performance(temp_db)
+    assert perf == []
