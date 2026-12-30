@@ -59,3 +59,41 @@ def record_attempt(db_connection,
             db_connection.rollback()
         raise
     return attempt_id
+
+def _validate_session_size(session_size):
+    if type(session_size) != int:
+        raise TypeError("Session size must be an integer.")
+    if session_size <= 0:
+        raise ValueError("Session size must be greater than zero.")
+        
+def _validate_new_question_percentage(new_question_percentage):
+    if type(new_question_percentage) != int:
+        raise TypeError("New question percentage must be an integer.")
+    if new_question_percentage < 0 or new_question_percentage > 100:
+        raise ValueError("New question percentage must be between 0 and 100.")
+        
+def _calculate_question_distribution(session_size, new_question_percentage):
+    _validate_session_size(session_size)
+    _validate_new_question_percentage(new_question_percentage)
+    new_question_count = (session_size * new_question_percentage) // 100
+    due_question_count = session_size - new_question_count
+    return (due_question_count, new_question_count)
+
+def _adjust_question_distribution(session_size,
+                                  new_question_percentage,
+                                  available_due,
+                                  available_new):
+    (requested_due, requested_new) = _calculate_question_distribution(session_size, new_question_percentage)
+    due_count = min(requested_due, available_due)
+    new_count = min(requested_new, available_new)
+    remaining_slots = session_size - due_count - new_count
+    if remaining_slots > 0 and new_question_percentage < 100:
+        unused_due = available_due - due_count
+        extra_due = min(remaining_slots, unused_due)
+        due_count += extra_due
+        remaining_slots -= extra_due
+    if remaining_slots > 0 and new_question_percentage > 0:
+        unused_new = available_new - new_count
+        extra_new = min(remaining_slots, unused_new)
+        new_count += extra_new
+    return (due_count, new_count)

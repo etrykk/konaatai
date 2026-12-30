@@ -9,7 +9,10 @@ from learning.scheduler import (calculate_consecutive_correct, calculate_review_
 from learning.sessions import (_get_current_consecutive_correct,
                                _calculate_review_schedule,
                                _validate_active_question,
-                               record_attempt)
+                               record_attempt, _validate_session_size,
+                               _validate_new_question_percentage,
+                               _calculate_question_distribution,
+                               _adjust_question_distribution)
 from database.connection import initialize_database
 from database.repositories import (insert_topic, insert_question, upsert_review_schedule,
                                    deactivate_question, get_attempt_by_id,
@@ -559,3 +562,164 @@ def test_record_attempt_first_incorrect_answer(temp_db, sample_question):
     assert attempt[:7] == expected_attempt
     assert review_schedule == expected_schedule
     assert not temp_db.in_transaction
+
+# All validate session size tests
+
+@pytest.mark.parametrize("session_size", [
+    1,
+    5,
+    10,
+    20,
+    50,
+    100
+    ])
+def test_validate_session_size_valid(session_size):
+    validated_session = _validate_session_size(session_size)
+    assert validated_session is None
+    
+@pytest.mark.parametrize("session_size", [
+    0,
+    -1,
+    -5
+    ])
+def test_validate_session_size_invalid_value(session_size):
+    with pytest.raises(ValueError, match="Session size must be greater than zero"):
+        _validate_session_size(session_size)
+        
+@pytest.mark.parametrize("session_size", [
+    "10",
+    10.0,
+    2.5,
+    None,
+    True,
+    False,
+    [],
+    {}
+    ])
+def test_validate_session_size_invalid_type(session_size):
+    with pytest.raises(TypeError, match="Session size must be an integer"):
+        _validate_session_size(session_size)
+        
+# All validate new question percentage tests
+
+@pytest.mark.parametrize("new_question_percentage", [
+    0,
+    1,
+    5,
+    20,
+    50,
+    99,
+    100
+    ])
+def test_validate_new_question_percentage_valid(new_question_percentage):
+    validated_question_percentage = _validate_new_question_percentage(new_question_percentage)
+    assert validated_question_percentage is None
+
+@pytest.mark.parametrize("new_question_percentage", [
+    -1,
+    -20,
+    101,
+    120
+    ])
+def test_validate_new_question_percentage_invalid_value(new_question_percentage):
+    with pytest.raises(ValueError, match="New question percentage must be between 0 and 100"):
+        _validate_new_question_percentage(new_question_percentage)
+        
+@pytest.mark.parametrize("new_question_percentage", [
+    "10",
+    10.0,
+    2.5,
+    None,
+    True,
+    False,
+    [],
+    {}
+    ])
+def test_validate_new_question_percentage_invalid_type(new_question_percentage):
+    with pytest.raises(TypeError, match="New question percentage must be an integer"):
+        _validate_new_question_percentage(new_question_percentage)
+
+
+# All calculate question distribution tests
+
+@pytest.mark.parametrize("session_size, new_question_percentage, expected_distribution", [
+    (20, 20, (16, 4)),
+    (10, 50, (5, 5)),
+    (15, 20, (12, 3)),
+    (40, 25, (30, 10)),
+    (100, 75, (25, 75))
+    ])
+def test_calculate_question_distribution_valid(session_size, new_question_percentage,
+                                               expected_distribution):
+    question_distribution = _calculate_question_distribution(session_size, 
+                                                             new_question_percentage)
+    assert question_distribution == expected_distribution
+    
+@pytest.mark.parametrize("session_size, new_question_percentage, expected_distribution", [
+    (1, 0, (1, 0)),
+    (1, 100, (0, 1)),
+    (10, 0, (10, 0)),
+    (10, 100, (0, 10))
+    ])
+def test_calculate_question_distribution_percentage_boundaries(session_size, 
+                                                               new_question_percentage,
+                                                               expected_distribution):
+    question_distribution = _calculate_question_distribution(session_size, 
+                                                             new_question_percentage)
+    assert question_distribution == expected_distribution
+    
+@pytest.mark.parametrize("session_size, new_question_percentage, expected_distribution", [
+    (3, 20, (3, 0)),
+    (7, 20, (6, 1)),
+    (5, 50, (3, 2)),
+    (10, 99, (1, 9))
+    ])
+def test_calculate_question_distribution_rounding(session_size, 
+                                                  new_question_percentage,
+                                                  expected_distribution):
+    question_distribution = _calculate_question_distribution(session_size, 
+                                                             new_question_percentage)
+    assert question_distribution == expected_distribution
+    
+@pytest.mark.parametrize("session_size, new_question_percentage, expected_message", [
+    (0, 20, "Session size must be greater than zero"),
+    (-1, 20, "Session size must be greater than zero"),
+    (10, -1, "New question percentage must be between 0 and 100"),
+    (10, 101, "New question percentage must be between 0 and 100")
+    ])
+def test_calculate_question_distribution_invalid_values(session_size, 
+                                                        new_question_percentage,
+                                                        expected_message):
+    with pytest.raises(ValueError, match=expected_message):
+        _calculate_question_distribution(session_size, new_question_percentage)
+
+@pytest.mark.parametrize("session_size, new_question_percentage, expected_message", [
+    ("10", 20, "Session size must be an integer"),
+    (True, 20, "Session size must be an integer"),
+    (10, 20.0, "New question percentage must be an integer"),
+    (10, False, "New question percentage must be an integer")
+    ])
+def test_calculate_question_distribution_invalid_types(session_size, 
+                                                        new_question_percentage,
+                                                        expected_message):
+    with pytest.raises(TypeError, match=expected_message):
+        _calculate_question_distribution(session_size, new_question_percentage)
+
+# All adjust question distribution tests
+
+@pytest.mark.parametrize("session_size, new_question_percentage, available_due, available_new, expected_distribution", [
+    (20, 20, 30, 10, (16, 4)),
+    (20, 20, 16, 4, (16, 4)),
+    (10, 50, 8, 9, (5, 5)),
+    (7, 20, 8, 5, (6, 1))
+    ])
+def test_adjust_question_distribution_sufficient_questions(session_size, 
+                                                           new_question_percentage,
+                                                           available_due,
+                                                           available_new,
+                                                           expected_distribution):
+    question_distribution = _adjust_question_distribution(session_size, new_question_percentage, 
+                                                          available_due, available_new)
+    assert question_distribution == expected_distribution
+    
+    
